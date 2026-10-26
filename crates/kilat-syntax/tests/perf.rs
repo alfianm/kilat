@@ -1,0 +1,35 @@
+//! Test performa: binary test terpisah supaya tidak berebut CPU dengan unit
+//! test lain yang berjalan paralel.
+
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use kilat_syntax::{LanguageId, highlight};
+
+/// AC T4: parse + highlight file Rust 10.000 baris < 100 ms (juga diukur oleh
+/// `cargo bench -p kilat-syntax`). Ambil terbaik dari 5 run supaya tidak
+/// terganggu beban mesin.
+#[test]
+fn highlight_10k_lines_under_100ms() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/sample-project/core/src/big.rs");
+    let source = fs::read_to_string(&path).unwrap();
+    assert_eq!(source.lines().count(), 10_000);
+    highlight(LanguageId::Rust, "fn warmup() {}").unwrap();
+
+    let mut best = Duration::MAX;
+    for _ in 0..5 {
+        let started = Instant::now();
+        let spans = highlight(LanguageId::Rust, &source).unwrap();
+        best = best.min(started.elapsed());
+        assert!(spans.len() > 10_000);
+    }
+    println!("parse + highlight 10.000 baris: {best:?}");
+    assert!(
+        best < Duration::from_millis(100),
+        "parse + highlight 10.000 baris: {best:?}"
+    );
+}

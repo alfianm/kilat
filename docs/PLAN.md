@@ -67,12 +67,17 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: project 50.000 file terbuka < 200 ms karena hanya root yang dibaca
   - AC: entri yang di-ignore tetap tampil dengan opacity 50%; symlink keluar root tidak diikuti
   - Depends on: T1
-- [ ] **T4. `kilat-syntax`: language registry + bundle 6 grammar pertama (Rust, TypeScript, TSX, PHP, HTML, JSON)**
+- [ ] **T3b. Aksi file tree: new file, new folder, rename, delete (ke Trash), reveal in Finder** (ditambahkan saat review T3: ada di PRD tapi tidak punya task)
+  - AC: nama divalidasi `validate_file_name`; delete memindah ke Trash (bukan hapus permanen); tree ter-refresh setelah aksi
+  - Depends on: T3, T7
+- [x] **T4. `kilat-syntax`: language registry + bundle 6 grammar pertama (Rust, TypeScript, TSX, PHP, HTML, JSON)**
+  - Selesai: registry statis (ekstensi, nama file, shebang, komentar, grammar, query); query resmi disalin ke `crates/kilat-syntax/queries/<lang>/`; engine highlight sendiri dengan injection (PHP → HTML terbukti); pemetaan capture → 12 scope sesuai tabel PRD; golden test `tests/fixtures/<lang>/*.golden` (regenerasi `KILAT_UPDATE_GOLDEN=1`); bench criterion 77 ms (median), test `tests/perf.rs` 76 ms
   - AC: `Language::detect(path)` benar untuk semua ekstensi di tabel bahasa
   - AC: golden test span highlight per bahasa dari fixture di `tests/fixtures/<lang>/`
   - AC: benchmark parse + highlight 10.000 baris Rust < 100 ms
   - Depends on: T1
-- [ ] **G1. Gate: baseline RAM idle ≤ 90 MB; kalau lebih, revisi target di PRD sebelum lanjut**
+- [x] **G1. Gate: baseline RAM idle ≤ 90 MB; kalau lebih, revisi target di PRD sebelum lanjut**
+  - Lulus: RSS idle T1 86,3 MB (phys_footprint 44 MB) ≤ 90 MB → target 150 MB tetap. Grammar belum di-link ke binary app sampai T5; diukur ulang di T5
   - Depends on: T1, T4
 - [ ] **T5. `kilat-editor`: trait `EditorBackend` + implementasi atas `CodeEditor`, mode read-only**
   - AC: klik file di tree → isi tampil dengan highlight dari T4
@@ -149,6 +154,11 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T3): file tree dirender sendiri (list datar + `uniform_list`), bukan `tree::Tree` gpui-component, karena `TreeState` butuh seluruh item di depan (bertentangan dengan lazy load) dan butuh kontrol opacity/preview.
 - 2026-10-27 (T3): `#[gpui::test]` diaktifkan lewat dev-dependency `gpui-pre` dengan fitur `test-support`, bukan `gpui-kit/test-support`: fitur kit memaksa resolver memilih `gpui-fast 0.1.12` yang mem-pin `taffy =0.15.0` dan bentrok dengan lock `gpui-pre`.
 - 2026-10-27 (T3): nama file baru/rename divalidasi `kilat_workspace::path::validate_file_name` (satu komponen, tanpa `/`/NUL, bukan `.`/`..`); aksi new/rename/delete di tree dijadwalkan bersama T6/T7 (PRD: aksi minimal file tree).
+- 2026-10-27 (T4): `tree-sitter` dipin `=0.26.13` (sama dengan yang dipakai gpui-component 0.8.1) supaya `tree_sitter::Language` dari kilat-syntax bisa didaftarkan ke `LanguageRegistry` editor. Grammar: rust 0.24.2, typescript 0.23.2, php 0.25.1, html 0.23.2, json 0.24.8.
+- 2026-10-27 (T4): query TypeScript/TSX = `highlights.scm` resmi TS + JS 0.23.1 (versi JS yang cocok dengan grammar TS 0.23.2; TSX ditambah `highlights-jsx.scm`). Pola TS ditaruh lebih dulu karena aturan prioritas "match pertama menang untuk range identik".
+- 2026-10-27 (T4): engine highlight kilat-syntax meniru aturan prioritas highlighter gpui-component (range identik: match pertama menang; overlap: capture belakangan menimpa; injection menimpa induk) supaya golden span = warna di editor. Query resmi tree-sitter-rust punya typo regex konstanta (`$'`), jadi `MAX_ITEMS` berwarna type, bukan constant; dibiarkan apa adanya (query resmi tidak diubah).
+- 2026-10-27 (T4): `@attribute` (atribut HTML, `#[derive]` Rust) dipetakan ke scope constant (oranye di palet One Dark); `@variable.builtin` (this/self) ke keyword; `@label` tanpa warna.
+- 2026-10-27 (T4): `brackets.scm` ditulis sendiri per bahasa (format Zed `("(" @open ")" @close)`); grammar resmi tidak menyediakannya. HTML tidak punya pasangan kurung token. Profil dev memakai `opt-level = 3` untuk tree-sitter, grammar, dan kilat-syntax supaya test performa bermakna.
 
 ## Perubahan
 

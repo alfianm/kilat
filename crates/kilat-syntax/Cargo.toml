@@ -1,0 +1,29 @@
+[package]
+name = "kilat-syntax"
+description = "Kilat: registry bahasa, grammar tree-sitter statis, query, highlight, bracket"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+streaming-iterator.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tree-sitter.workspace = true
+tree-sitter-html.workspace = true
+tree-sitter-json.workspace = true
+tree-sitter-php.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-typescript.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "highlight"
+harness = false
+
+[lints]
+workspace = true

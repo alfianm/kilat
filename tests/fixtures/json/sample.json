@@ -1,0 +1,7 @@
+{
+  "name": "kilat",
+  "version": 1,
+  "private": true,
+  "tags": ["editor", "gpui", null],
+  "nested": { "escape": "baris\nbaru", "ratio": 1.5e3 }
+}
