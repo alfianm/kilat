@@ -128,7 +128,10 @@ fn golden_spans_per_language() {
     let update = std::env::var_os("KILAT_UPDATE_GOLDEN").is_some();
     let mut checked = 0;
     let mut failures = Vec::new();
-    for language in all_languages().iter().filter(|l| l.has_grammar()) {
+    for language in all_languages()
+        .iter()
+        .filter(|l| l.has_grammar() && !l.hidden)
+    {
         let dir = fixtures_dir().join(language.name);
         let entries = fs::read_dir(&dir)
             .unwrap_or_else(|err| panic!("fixture {} tidak ada: {err}", dir.display()));
@@ -161,7 +164,7 @@ fn golden_spans_per_language() {
         failures.is_empty(),
         "golden berbeda (jalankan dengan KILAT_UPDATE_GOLDEN=1 lalu review diff): {failures:?}"
     );
-    assert!(checked >= 6);
+    assert!(checked >= 18, "hanya {checked} fixture");
 }
 
 fn scope_of(spans: &[Span], source: &str, needle: &str) -> Option<(Option<Scope>, LanguageId)> {
@@ -230,4 +233,111 @@ fn broken_source_still_highlights() {
     assert!(!spans.is_empty());
     let spans = highlight(LanguageId::Json, "").unwrap();
     assert!(spans.is_empty());
+}
+
+/// AC T8: file Blade: PHP, HTML, dan JS di `<script>` berwarna sesuai
+/// bahasanya masing-masing.
+#[test]
+fn blade_injects_php_html_and_js() {
+    let source = fs::read_to_string(fixtures_dir().join("blade/sample.blade.php")).unwrap();
+    let spans = highlight(LanguageId::Blade, &source).unwrap();
+    assert_eq!(
+        scope_of(&spans, &source, "div class"),
+        Some((Some(Scope::Tag), LanguageId::Blade)),
+        "HTML"
+    );
+    assert_eq!(
+        scope_of(&spans, &source, "isEmpty"),
+        Some((Some(Scope::Property), LanguageId::PhpOnly)),
+        "PHP di @if"
+    );
+    assert_eq!(
+        scope_of(&spans, &source, "item->name"),
+        Some((Some(Scope::Variable), LanguageId::PhpOnly)),
+        "PHP di {{ }}"
+    );
+    assert_eq!(
+        scope_of(&spans, &source, "const total"),
+        Some((Some(Scope::Keyword), LanguageId::JavaScript)),
+        "JS di <script>"
+    );
+    assert_eq!(
+        scope_of(&spans, &source, "@foreach"),
+        Some((Some(Scope::Keyword), LanguageId::Blade))
+    );
+}
+
+/// AC T8: Vue SFC: template, script TS, dan style berwarna sesuai bahasanya.
+#[test]
+fn vue_injects_typescript_and_css() {
+    let source = fs::read_to_string(fixtures_dir().join("vue/sample.vue")).unwrap();
+    let spans = highlight(LanguageId::Vue, &source).unwrap();
+    assert_eq!(
+        scope_of(&spans, &source, "div class"),
+        Some((Some(Scope::Tag), LanguageId::Vue)),
+        "template"
+    );
+    assert_eq!(
+        scope_of(&spans, &source, "v-if"),
+        Some((Some(Scope::Keyword), LanguageId::Vue))
+    );
+    assert_eq!(
+        scope_of(&spans, &source, "const count"),
+        Some((Some(Scope::Keyword), LanguageId::TypeScript)),
+        "script lang=ts"
+    );
+    assert_eq!(
+        scope_of(&spans, &source, "toUpperCase").map(|(_, lang)| lang),
+        Some(LanguageId::TypeScript),
+        "ekspresi template"
+    );
+    let style = source.find("display").unwrap();
+    assert!(
+        spans
+            .iter()
+            .any(|s| s.range.contains(&style) && s.language == LanguageId::Css),
+        "style → CSS"
+    );
+}
+
+#[test]
+fn markdown_code_fence_is_injected() {
+    let source = fs::read_to_string(fixtures_dir().join("markdown/sample.md")).unwrap();
+    let spans = highlight(LanguageId::Markdown, &source).unwrap();
+    assert_eq!(
+        scope_of(&spans, &source, "fn main"),
+        Some((Some(Scope::Keyword), LanguageId::Rust))
+    );
+    assert_eq!(
+        scope_of(&spans, &source, "Judul Utama").map(|(scope, _)| scope),
+        Some(Some(Scope::Tag))
+    );
+}
+
+#[test]
+fn every_language_detects_from_fixture_names() {
+    for (path, id) in [
+        ("x.blade.php", LanguageId::Blade),
+        ("x.php", LanguageId::Php),
+        ("Dockerfile", LanguageId::Dockerfile),
+        ("Dockerfile.dev", LanguageId::Dockerfile),
+        ("app.vue", LanguageId::Vue),
+        ("Cargo.lock", LanguageId::Toml),
+        (".zshrc", LanguageId::Shell),
+        ("README.md", LanguageId::Markdown),
+        ("x.yml", LanguageId::Yaml),
+        ("x.jsx", LanguageId::JavaScript),
+    ] {
+        assert_eq!(detect(Path::new(path)), id, "{path}");
+    }
+    assert_eq!(
+        detect_with_first_line(Path::new("bin/run"), "#!/usr/bin/env python3"),
+        LanguageId::Python
+    );
+    assert_eq!(
+        detect_with_first_line(Path::new("bin/run"), "#!/bin/bash"),
+        LanguageId::Shell
+    );
+    assert_eq!(by_name("sh").map(|l| l.id), Some(LanguageId::Shell));
+    assert_eq!(by_name("js").map(|l| l.id), Some(LanguageId::JavaScript));
 }

@@ -30,6 +30,11 @@ pub fn register_languages() {
                 "",
             );
             registry.register(language.name, &config);
+            for (alias, target) in kilat_syntax::language::ALIASES {
+                if *target == language.name {
+                    registry.register(alias, &config);
+                }
+            }
         }
         tracing::debug!("bahasa kilat-syntax terdaftar di LanguageRegistry");
     });

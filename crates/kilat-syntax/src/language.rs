@@ -11,6 +11,22 @@ pub enum LanguageId {
     Php,
     Html,
     Json,
+    JavaScript,
+    Css,
+    Yaml,
+    Toml,
+    Markdown,
+    Go,
+    Python,
+    Sql,
+    Shell,
+    Dockerfile,
+    Vue,
+    Blade,
+    /// Bagian inline Markdown (hanya lewat injection).
+    MarkdownInline,
+    /// PHP tanpa tag `<?php` (hanya lewat injection Blade).
+    PhpOnly,
     PlainText,
 }
 
@@ -35,6 +51,8 @@ pub struct Language {
     pub brackets: &'static str,
     /// Nama bahasa yang bisa di-inject oleh bahasa ini (untuk registrasi).
     pub injects: &'static [&'static str],
+    /// Hanya dipakai sebagai target injection; tidak pernah dideteksi dari file.
+    pub hidden: bool,
 }
 
 impl Language {
@@ -49,6 +67,21 @@ impl Language {
 }
 
 const BRACKETS_DEFAULT: &str = include_str!("../queries/common/brackets.scm");
+
+/// Grammar Blade: tidak ada crate resmi, di-vendor sebagai git submodule
+/// (`grammars/tree-sitter-blade`) dan di-compile oleh `build.rs`.
+#[allow(unsafe_code)]
+mod blade_grammar {
+    use tree_sitter_language::LanguageFn;
+
+    unsafe extern "C" {
+        fn tree_sitter_blade() -> *const ();
+    }
+
+    // SAFETY: `tree_sitter_blade` dihasilkan `tree-sitter generate` dan
+    // mengembalikan pointer `TSLanguage` statis yang valid selama program jalan.
+    pub const LANGUAGE: LanguageFn = unsafe { LanguageFn::from_raw(tree_sitter_blade) };
+}
 
 static LANGUAGES: &[Language] = &[
     Language {
@@ -65,6 +98,7 @@ static LANGUAGES: &[Language] = &[
         injections: include_str!("../queries/rust/injections.scm"),
         brackets: include_str!("../queries/rust/brackets.scm"),
         injects: &["rust"],
+        hidden: false,
     },
     Language {
         id: LanguageId::TypeScript,
@@ -80,6 +114,7 @@ static LANGUAGES: &[Language] = &[
         injections: include_str!("../queries/typescript/injections.scm"),
         brackets: include_str!("../queries/typescript/brackets.scm"),
         injects: &[],
+        hidden: false,
     },
     Language {
         id: LanguageId::Tsx,
@@ -95,6 +130,7 @@ static LANGUAGES: &[Language] = &[
         injections: include_str!("../queries/tsx/injections.scm"),
         brackets: include_str!("../queries/typescript/brackets.scm"),
         injects: &[],
+        hidden: false,
     },
     Language {
         id: LanguageId::Php,
@@ -110,6 +146,7 @@ static LANGUAGES: &[Language] = &[
         injections: include_str!("../queries/php/injections.scm"),
         brackets: BRACKETS_DEFAULT,
         injects: &["html"],
+        hidden: false,
     },
     Language {
         id: LanguageId::Html,
@@ -124,7 +161,8 @@ static LANGUAGES: &[Language] = &[
         highlights: include_str!("../queries/html/highlights.scm"),
         injections: include_str!("../queries/html/injections.scm"),
         brackets: include_str!("../queries/html/brackets.scm"),
-        injects: &[],
+        injects: &["javascript", "css"],
+        hidden: false,
     },
     Language {
         id: LanguageId::Json,
@@ -140,6 +178,238 @@ static LANGUAGES: &[Language] = &[
         injections: "",
         brackets: include_str!("../queries/json/brackets.scm"),
         injects: &[],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::JavaScript,
+        name: "javascript",
+        display_name: "JavaScript",
+        extensions: &["js", "mjs", "cjs", "jsx"],
+        file_names: &[],
+        interpreters: &["node"],
+        line_comment: Some("//"),
+        block_comment: Some(("/*", "*/")),
+        grammar: Some(|| tree_sitter_javascript::LANGUAGE.into()),
+        highlights: include_str!("../queries/javascript/highlights.scm"),
+        injections: include_str!("../queries/javascript/injections.scm"),
+        brackets: include_str!("../queries/javascript/brackets.scm"),
+        injects: &[],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Css,
+        name: "css",
+        display_name: "CSS",
+        extensions: &["css"],
+        file_names: &[],
+        interpreters: &[],
+        line_comment: None,
+        block_comment: Some(("/*", "*/")),
+        grammar: Some(|| tree_sitter_css::LANGUAGE.into()),
+        highlights: include_str!("../queries/css/highlights.scm"),
+        injections: "",
+        brackets: include_str!("../queries/css/brackets.scm"),
+        injects: &[],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Yaml,
+        name: "yaml",
+        display_name: "YAML",
+        extensions: &["yaml", "yml"],
+        file_names: &[],
+        interpreters: &[],
+        line_comment: Some("#"),
+        block_comment: None,
+        grammar: Some(|| tree_sitter_yaml::LANGUAGE.into()),
+        highlights: include_str!("../queries/yaml/highlights.scm"),
+        injections: "",
+        brackets: include_str!("../queries/yaml/brackets.scm"),
+        injects: &[],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Toml,
+        name: "toml",
+        display_name: "TOML",
+        extensions: &["toml"],
+        file_names: &["Cargo.lock", "Pipfile", "poetry.lock"],
+        interpreters: &[],
+        line_comment: Some("#"),
+        block_comment: None,
+        grammar: Some(|| tree_sitter_toml_ng::LANGUAGE.into()),
+        highlights: include_str!("../queries/toml/highlights.scm"),
+        injections: "",
+        brackets: include_str!("../queries/toml/brackets.scm"),
+        injects: &[],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Markdown,
+        name: "markdown",
+        display_name: "Markdown",
+        extensions: &["md", "markdown", "mdown", "mkd"],
+        file_names: &[],
+        interpreters: &[],
+        line_comment: None,
+        block_comment: Some(("<!--", "-->")),
+        grammar: Some(|| tree_sitter_md::LANGUAGE.into()),
+        highlights: include_str!("../queries/markdown/highlights.scm"),
+        injections: include_str!("../queries/markdown/injections.scm"),
+        brackets: include_str!("../queries/markdown/brackets.scm"),
+        injects: &["markdown_inline", "html", "yaml", "toml"],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Go,
+        name: "go",
+        display_name: "Go",
+        extensions: &["go"],
+        file_names: &[],
+        interpreters: &[],
+        line_comment: Some("//"),
+        block_comment: Some(("/*", "*/")),
+        grammar: Some(|| tree_sitter_go::LANGUAGE.into()),
+        highlights: include_str!("../queries/go/highlights.scm"),
+        injections: "",
+        brackets: include_str!("../queries/go/brackets.scm"),
+        injects: &[],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Python,
+        name: "python",
+        display_name: "Python",
+        extensions: &["py", "pyi", "pyw"],
+        file_names: &[],
+        interpreters: &["python"],
+        line_comment: Some("#"),
+        block_comment: None,
+        grammar: Some(|| tree_sitter_python::LANGUAGE.into()),
+        highlights: include_str!("../queries/python/highlights.scm"),
+        injections: "",
+        brackets: include_str!("../queries/python/brackets.scm"),
+        injects: &[],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Sql,
+        name: "sql",
+        display_name: "SQL",
+        extensions: &["sql"],
+        file_names: &[],
+        interpreters: &[],
+        line_comment: Some("--"),
+        block_comment: Some(("/*", "*/")),
+        grammar: Some(|| tree_sitter_sequel::LANGUAGE.into()),
+        highlights: include_str!("../queries/sql/highlights.scm"),
+        injections: "",
+        brackets: include_str!("../queries/sql/brackets.scm"),
+        injects: &[],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Shell,
+        name: "bash",
+        display_name: "Shell",
+        extensions: &["sh", "bash", "zsh"],
+        file_names: &[
+            ".bashrc",
+            ".bash_profile",
+            ".zshrc",
+            ".zprofile",
+            ".profile",
+            ".env",
+        ],
+        interpreters: &["sh", "bash", "zsh"],
+        line_comment: Some("#"),
+        block_comment: None,
+        grammar: Some(|| tree_sitter_bash::LANGUAGE.into()),
+        highlights: include_str!("../queries/bash/highlights.scm"),
+        injections: "",
+        brackets: include_str!("../queries/bash/brackets.scm"),
+        injects: &[],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Dockerfile,
+        name: "dockerfile",
+        display_name: "Dockerfile",
+        extensions: &["dockerfile", "containerfile"],
+        file_names: &["Dockerfile", "Containerfile"],
+        interpreters: &[],
+        line_comment: Some("#"),
+        block_comment: None,
+        grammar: Some(|| tree_sitter_containerfile::LANGUAGE.into()),
+        highlights: include_str!("../queries/dockerfile/highlights.scm"),
+        injections: include_str!("../queries/dockerfile/injections.scm"),
+        brackets: include_str!("../queries/dockerfile/brackets.scm"),
+        injects: &["bash"],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Vue,
+        name: "vue",
+        display_name: "Vue",
+        extensions: &["vue"],
+        file_names: &[],
+        interpreters: &[],
+        line_comment: None,
+        block_comment: Some(("<!--", "-->")),
+        grammar: Some(|| tree_sitter_vue_next::LANGUAGE.into()),
+        highlights: include_str!("../queries/vue/highlights.scm"),
+        injections: include_str!("../queries/vue/injections.scm"),
+        brackets: include_str!("../queries/vue/brackets.scm"),
+        injects: &["javascript", "typescript", "css"],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::Blade,
+        name: "blade",
+        display_name: "Blade",
+        extensions: &["blade.php"],
+        file_names: &[],
+        interpreters: &[],
+        line_comment: None,
+        block_comment: Some(("{{--", "--}}")),
+        grammar: Some(|| blade_grammar::LANGUAGE.into()),
+        highlights: include_str!("../queries/blade/highlights.scm"),
+        injections: include_str!("../queries/blade/injections.scm"),
+        brackets: include_str!("../queries/blade/brackets.scm"),
+        injects: &["php_only", "javascript", "css"],
+        hidden: false,
+    },
+    Language {
+        id: LanguageId::MarkdownInline,
+        name: "markdown_inline",
+        display_name: "Markdown (inline)",
+        extensions: &[],
+        file_names: &[],
+        interpreters: &[],
+        line_comment: None,
+        block_comment: None,
+        grammar: Some(|| tree_sitter_md::INLINE_LANGUAGE.into()),
+        highlights: include_str!("../queries/markdown_inline/highlights.scm"),
+        injections: include_str!("../queries/markdown_inline/injections.scm"),
+        brackets: include_str!("../queries/markdown_inline/brackets.scm"),
+        injects: &["html"],
+        hidden: true,
+    },
+    Language {
+        id: LanguageId::PhpOnly,
+        name: "php_only",
+        display_name: "PHP",
+        extensions: &[],
+        file_names: &[],
+        interpreters: &[],
+        line_comment: Some("//"),
+        block_comment: Some(("/*", "*/")),
+        grammar: Some(|| tree_sitter_php::LANGUAGE_PHP_ONLY.into()),
+        highlights: include_str!("../queries/php_only/highlights.scm"),
+        injections: "",
+        brackets: include_str!("../queries/php_only/brackets.scm"),
+        injects: &[],
+        hidden: true,
     },
     Language {
         id: LanguageId::PlainText,
@@ -155,6 +425,7 @@ static LANGUAGES: &[Language] = &[
         injections: "",
         brackets: "",
         injects: &[],
+        hidden: false,
     },
 ];
 
@@ -177,16 +448,47 @@ pub fn all() -> &'static [Language] {
     LANGUAGES
 }
 
-/// Cari bahasa berdasarkan nama registry atau alias umum di injection
-/// (`js`, `ts`, `rs`, ...).
+/// Alias umum (atribut `lang`, info string code fence) → nama registry.
+pub const ALIASES: &[(&str, &str)] = &[
+    ("rs", "rust"),
+    ("ts", "typescript"),
+    ("mts", "typescript"),
+    ("cts", "typescript"),
+    ("js", "javascript"),
+    ("jsx", "javascript"),
+    ("mjs", "javascript"),
+    ("cjs", "javascript"),
+    ("node", "javascript"),
+    ("htm", "html"),
+    ("xhtml", "html"),
+    ("py", "python"),
+    ("python3", "python"),
+    ("sh", "bash"),
+    ("shell", "bash"),
+    ("zsh", "bash"),
+    ("shellscript", "bash"),
+    ("console", "bash"),
+    ("yml", "yaml"),
+    ("md", "markdown"),
+    ("golang", "go"),
+    ("docker", "dockerfile"),
+    ("containerfile", "dockerfile"),
+    ("postgres", "sql"),
+    ("postgresql", "sql"),
+    ("mysql", "sql"),
+    ("sqlite", "sql"),
+    ("plsql", "sql"),
+    ("jsonc", "json"),
+    ("json5", "json"),
+];
+
+/// Cari bahasa berdasarkan nama registry atau alias (lihat [`ALIASES`]).
 pub fn by_name(name: &str) -> Option<&'static Language> {
     let name = name.trim().to_ascii_lowercase();
-    let canonical = match name.as_str() {
-        "rs" => "rust",
-        "ts" => "typescript",
-        "htm" | "xhtml" => "html",
-        other => other,
-    };
+    let canonical = ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == name)
+        .map_or(name.as_str(), |(_, target)| target);
     LANGUAGES.iter().find(|language| language.name == canonical)
 }
 
@@ -209,6 +511,9 @@ pub fn detect_with_first_line(path: &Path, first_line: &str) -> LanguageId {
         .find(|language| language.file_names.iter().any(|name| *name == file_name))
     {
         return language.id;
+    }
+    if lower.starts_with("dockerfile.") || lower.starts_with("containerfile.") {
+        return LanguageId::Dockerfile;
     }
 
     // Ekstensi terpanjang menang supaya `x.blade.php` tidak jatuh ke PHP.

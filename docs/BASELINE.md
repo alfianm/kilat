@@ -13,3 +13,4 @@ Ditulis otomatis oleh `script/measure.sh` (release build, macOS arm64).
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-10-27 01:38 | uncommitted+dirty | 187 | 513 | 199 | 86.3 | 44.0 | 10.0 | n/a | 0 | T1 window kosong + sidebar; layar terkunci, CPU dibagi build lain |
 | 2026-10-27 02:24 | 44dc1b9+dirty | 192 | 729 | 203 | 99.8 | 49.0 | 17.2 | n/a | 3 | T5 editor read-only, grammar ter-link; 3 tab |
+| 2026-10-27 02:58 | ecef07d+dirty | 187 | 601 | 198 | 99.7 | 49.0 | 27.1 | n/a | 3 | T8: 18 bahasa + injection; 3 tab |

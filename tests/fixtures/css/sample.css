@@ -1,0 +1,16 @@
+@import url("reset.css");
+
+:root {
+  --accent: #61afef;
+}
+
+.card > .title:hover,
+#main a[href^="https"] {
+  color: var(--accent);
+  margin: 0 auto 1.5rem;
+  transition: color 120ms ease-in-out;
+}
+
+@media (max-width: 640px) {
+  .card { padding: 8px !important; }
+}

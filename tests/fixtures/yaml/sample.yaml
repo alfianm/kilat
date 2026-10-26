@@ -1,0 +1,20 @@
+# Konfigurasi CI
+name: build
+on:
+  push:
+    branches: [main, "release/*"]
+env:
+  RUST_LOG: info
+  RETRIES: 3
+  ENABLED: true
+jobs:
+  test:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cargo test --workspace
+anchors: &defaults
+  timeout: 30
+other:
+  <<: *defaults

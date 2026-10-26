@@ -26,6 +26,19 @@ tree-sitter-typescript = "=0.23.2"
 tree-sitter-php = "=0.25.1"
 tree-sitter-html = "=0.23.2"
 tree-sitter-json = "=0.24.8"
+tree-sitter-javascript = "=0.25.0"
+tree-sitter-css = "=0.25.0"
+tree-sitter-yaml = "=0.7.2"
+tree-sitter-toml-ng = "=0.7.0"
+tree-sitter-md = { version = "=0.5.4", default-features = false }
+tree-sitter-go = "=0.25.0"
+tree-sitter-python = "=0.25.0"
+tree-sitter-sequel = "=0.3.11"
+tree-sitter-bash = "=0.25.1"
+tree-sitter-containerfile = "=0.9.2"
+tree-sitter-vue-next = "=0.1.0"
+tree-sitter-language = "=0.1.9"
+cc = "=1.2.67"
 criterion = { version = "=0.8.2", default-features = false }
 directories = "=6.0.0"
 tracing = "=0.1.44"
@@ -67,4 +80,15 @@ tree-sitter-typescript = { opt-level = 3 }
 tree-sitter-php = { opt-level = 3 }
 tree-sitter-html = { opt-level = 3 }
 tree-sitter-json = { opt-level = 3 }
+tree-sitter-javascript = { opt-level = 3 }
+tree-sitter-css = { opt-level = 3 }
+tree-sitter-yaml = { opt-level = 3 }
+tree-sitter-toml-ng = { opt-level = 3 }
+tree-sitter-md = { opt-level = 3 }
+tree-sitter-go = { opt-level = 3 }
+tree-sitter-python = { opt-level = 3 }
+tree-sitter-sequel = { opt-level = 3 }
+tree-sitter-bash = { opt-level = 3 }
+tree-sitter-containerfile = { opt-level = 3 }
+tree-sitter-vue-next = { opt-level = 3 }
 kilat-syntax = { opt-level = 3 }

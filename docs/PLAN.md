@@ -99,7 +99,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: `kill -9` saat ada perubahan → draft dipulihkan saat file dibuka lagi
   - AC: undo/redo 100 langkah konsisten (gpui::test)
   - Depends on: T5
-- [ ] **T8. Injection + 12 grammar sisanya (Blade, Vue, JS, CSS, YAML, TOML, Markdown, Go, Python, SQL, Shell, Dockerfile)**
+- [x] **T8. Injection + 12 grammar sisanya (Blade, Vue, JS, CSS, YAML, TOML, Markdown, Go, Python, SQL, Shell, Dockerfile)**
+  - Selesai: 18 bahasa + 2 bahasa tersembunyi untuk injeksi (`markdown_inline`, `php_only`); Blade di-vendor (git submodule v0.12.3, `build.rs` + `cc`); query Vue/Blade ditulis sendiri; injeksi Blade (php_only, JS/CSS, Alpine/Livewire), Vue (script/style mengikuti `lang`, ekspresi template sebagai TS), Markdown (code fence, inline, front matter), Dockerfile (RUN → bash); alias bahasa didaftarkan ke registry editor. Golden test 18 bahasa + test AC injeksi Blade/Vue/Markdown. Binary release 27,1 MB
   - AC: file Blade: PHP, HTML, dan JS di `<script>` berwarna sesuai bahasanya masing-masing
   - AC: Vue SFC: template, script TS, style berwarna sesuai; golden test tiap bahasa
   - Depends on: T4
@@ -177,9 +178,13 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T7): Cmd+Z/Cmd+Shift+Z dipetakan ke aksi `Undo`/`Redo` gpui-component (keymap Kilat bisa meng-override); riwayat undo milik `EditorState` (maks 1000 transaksi). Test kill -9 disimulasikan di gpui test (window dibuang tanpa save/flush) karena app tidak bisa diketik dari luar saat layar terkunci.
 - 2026-10-27 (T3b): crate `trash` 5.2.9 dipakai dengan `DeleteMethod::NsFileManager` (default crate menjalankan `osascript` ke Finder: subprocess + butuh izin Automation). Konsekuensi: "Put Back" Finder kadang tidak tersedia (bug macOS), file tetap bisa diseret keluar dari Trash. Test Trash sungguhan ditandai `#[ignore]` (saat dijalankan sekali di pengembangan, satu file kosong `kilat-trash-test.txt` masuk Trash user).
 - 2026-10-27 (T3b): dokumen dilacak dengan ID internal (bukan path) untuk event perubahan/draft, supaya rename tidak memutus pelacakan dirty.
+- 2026-10-27 (T8): grammar: javascript 0.25.0, css 0.25.0, yaml 0.7.2, toml-ng 0.7.0, md 0.5.4 (fitur `parser` dimatikan supaya tidak menarik tree-sitter 0.27 yang bentrok `links = "tree-sitter"`), go 0.25.0, python 0.25.0, sequel 0.3.11 (SQL), bash 0.25.1. Dockerfile memakai `tree-sitter-containerfile` 0.9.2 karena `tree-sitter-dockerfile` 0.2.0 masih API tree-sitter 0.20. Vue memakai `tree-sitter-vue-next` 0.1.0 (API `tree-sitter-language`).
+- 2026-10-27 (T8): Blade: tidak ada crate resmi → git submodule `crates/kilat-syntax/grammars/tree-sitter-blade` (EmranMR, MIT, tag v0.12.3, ABI 15) di-compile `build.rs` dengan `cc` (=1.2.67, versi 1.2.x dipaksa `tree-sitter-sequel`). Satu-satunya `unsafe` di workspace: deklarasi FFI `tree_sitter_blade` (modul kecil dengan `#[allow(unsafe_code)]`).
+- 2026-10-27 (T8): query Vue (nvim-treesitter) dan injeksi HTML-nya memakai predikat Neovim (`#lua-match?`, `#gsub!`) yang tidak dievaluasi binding Rust, jadi query Vue ditulis ulang. Pola `envoy` Blade (`#has-ancestor?`) dibuang. Capture Markdown diganti ke nama tema editor (`title`, `link_uri`, `link_text`, `emphasis`, `emphasis.strong`).
+- 2026-10-27 (T8): `.env` dan dotfile shell (`.bashrc`, `.zshrc`, ...) dideteksi sebagai Shell; `Dockerfile.*` sebagai Dockerfile; `Cargo.lock`/`Pipfile`/`poetry.lock` sebagai TOML.
 
 ## Perubahan
 
 Diisi saat scope atau asumsi berubah. Format: tanggal, apa yang berubah, kenapa, task terdampak.
 
-- (belum ada)
+- 2026-10-27: risiko ukuran binary: setelah T8 binary release 27,1 MB (18 grammar statis). Batas `.app` 30 MB (T15). Kalau terlampaui: coba `opt-level = "s"` untuk crate grammar/gpui di profil release sebelum mempertimbangkan grammar dinamis (ADR-3, v1.1).

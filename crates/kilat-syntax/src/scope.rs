@@ -69,6 +69,14 @@ pub fn scope_for_capture(capture: &str) -> Option<Scope> {
         | "define" | "preproc" => Some(Scope::Keyword),
         "method" | "method.call" | "function.builtin" | "function.macro" => Some(Scope::Function),
         "namespace" | "module" => Some(Scope::Type),
+        // At-rule CSS.
+        "media" | "keyframes" | "import" | "charset" | "supports" => Some(Scope::Keyword),
+        // Markdown (nama capture disesuaikan ke tema editor).
+        "title" => Some(Scope::Tag),
+        "link_uri" | "link_text" => Some(Scope::Function),
+        "text.literal" => Some(Scope::String),
+        "emphasis" => Some(Scope::Keyword),
+        "emphasis.strong" => Some(Scope::Constant),
         "label" | "embedded" | "none" | "spell" | "nospell" | "conceal" => None,
         _ => prefix_scope(capture),
     }
@@ -131,6 +139,16 @@ mod tests {
         for (capture, scope) in cases {
             assert_eq!(scope_for_capture(capture), Some(scope), "{capture}");
         }
+    }
+
+    #[test]
+    fn markdown_and_css_captures() {
+        assert_eq!(scope_for_capture("title"), Some(Scope::Tag));
+        assert_eq!(scope_for_capture("link_uri"), Some(Scope::Function));
+        assert_eq!(scope_for_capture("text.literal"), Some(Scope::String));
+        assert_eq!(scope_for_capture("media"), Some(Scope::Keyword));
+        assert_eq!(scope_for_capture("field"), Some(Scope::Property));
+        assert_eq!(scope_for_capture("parameter"), Some(Scope::Parameter));
     }
 
     #[test]

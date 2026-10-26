@@ -1,0 +1,14 @@
+# Settings contoh
+schema_version = 1
+title = "Kilat"
+
+[editor]
+font_size = 13.5
+tab_size = 4
+soft_wrap = false
+rulers = [80, 100]
+
+[[plugins]]
+name = "contoh"
+enabled = true
+released = 2026-10-27T08:00:00Z
