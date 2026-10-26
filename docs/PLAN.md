@@ -135,6 +135,10 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - Selesai: operasi baris murni di `kilat_editor::ops` (toggle komentar baris/blok sesuai bahasa, duplikat, pindah baris, kata di kursor, kemunculan berikut) diterapkan sebagai satu langkah undo; Cmd+D (pilih kata → tambah kursor di kemunculan berikut), Cmd+/, Cmd+Shift+D, Option+↑/↓, Option+Z diikat di konteks editor kode (`Input && mode == editor`). Option+klik (tambah kursor), Esc (kembali ke satu kursor), dan auto-indent memakai perilaku bawaan `EditorState`. Test gpui per aksi lewat keystroke sungguhan
   - AC: setiap aksi punya gpui::test; Esc kembali ke satu kursor
   - Depends on: T7
+- [x] **T14b. Sisa keybinding Lampiran A PRD: Cmd+O, Cmd+G, zoom, Cmd+, + menu bar** (ditambahkan saat review T14: ada di tabel keybinding PRD tapi tidak punya task)
+  - AC: setiap aksi di `keymap::DEFAULT_BINDINGS` terpetakan ke aksi GPUI (test); Cmd+O membuka folder di window baru; Cmd+G `baris[:kolom]`; Cmd+=/Cmd+-/Cmd+0 zoom font editor; Cmd+, membuka `settings.toml`
+  - Depends on: T14
+  - Selesai: semua 27 aksi default terpetakan (test memastikan); menu bar macOS Kilat/File/Edit/View/Go; Cmd+O lewat dialog folder sistem → window baru; dialog Ke Baris; zoom 8–40 px; test gpui zoom + ke baris + parser `baris:kolom`
 - [ ] **T15. Packaging `.app`, profiling pass, dan verifikasi semua metrik PRD**
   - AC: `.app` < 30 MB; startup < 300 ms; RAM idle sesuai target yang disetujui di G1
   - AC: hasil pengukuran dicatat di `docs/BASELINE.md` dengan tanggal dan commit

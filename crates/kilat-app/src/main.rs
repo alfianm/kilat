@@ -43,6 +43,12 @@ actions!(
         MoveLineUp,
         MoveLineDown,
         ToggleSoftWrap,
+        OpenFolder,
+        GoToLine,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        OpenSettings,
         NextTab,
         PreviousTab
     ]
@@ -75,6 +81,11 @@ fn main() -> Result<()> {
             Theme::change(ThemeMode::Dark, None, cx);
             theme::apply(&theme::load(&config.settings, config.dir.as_ref()), cx);
             bind_global_keys(&config.keymap, cx);
+            cx.set_global(AppConfig {
+                settings: config.settings.clone(),
+                drafts: config.drafts.clone(),
+                dir: config.dir.clone(),
+            });
             fonts::apply_editor_font(&config.settings.editor, cx);
             tracing::debug!(ms = started.elapsed().as_millis(), "gpui_kit::init selesai");
 
@@ -121,6 +132,64 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Args {
     parsed
 }
 
+/// Config yang dibutuhkan untuk membuka window baru (Cmd+O).
+pub struct AppConfig {
+    pub settings: Settings,
+    pub drafts: Option<DraftStore>,
+    pub dir: Option<ConfigDir>,
+}
+
+impl Global for AppConfig {}
+
+/// Cmd+O: pilih folder lalu buka di window baru.
+fn open_folder(_: &OpenFolder, cx: &mut App) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some("Buka Folder".into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = picked.await else {
+            return;
+        };
+        let Some(path) = paths.into_iter().next() else {
+            return;
+        };
+        cx.update(|cx| open_workspace_window(&path, cx));
+    })
+    .detach();
+}
+
+/// Buka `path` sebagai workspace di window baru.
+pub fn open_workspace_window(path: &std::path::Path, cx: &mut App) {
+    let Some(config) = cx.try_global::<AppConfig>() else {
+        return;
+    };
+    let settings = config.settings.clone();
+    let drafts = config.drafts.clone();
+    let dir = config.dir.clone();
+    let workspace = match Workspace::open(path, settings.files.respect_gitignore) {
+        Ok(workspace) => workspace,
+        Err(err) => {
+            tracing::error!("gagal membuka folder: {err}");
+            return;
+        }
+    };
+    let init = root::MainWindowInit {
+        workspace: Some(workspace),
+        files: Vec::new(),
+        settings,
+        drafts,
+        config_dir: dir,
+        watch_files: true,
+        started: Instant::now(),
+    };
+    if let Err(err) = root::open_main_window(init, cx) {
+        tracing::error!("gagal membuka window: {err:#}");
+    }
+}
+
 /// Settings dan keymap yang sudah dimuat (default kalau file rusak).
 pub struct Config {
     pub settings: Settings,
@@ -157,16 +226,71 @@ fn load_config() -> Config {
 
 fn bind_global_keys(keymap: &Keymap, cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(open_folder);
     find_bar::bind_keys(cx);
     quick_open::bind_keys(cx);
     keymap::bind(keymap, cx);
-    cx.set_menus([Menu::new("Kilat").items([MenuItem::action("Quit Kilat", Quit)])]);
+    set_menus(cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
         }
     })
     .detach();
+}
+
+fn set_menus(cx: &mut App) {
+    use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+    cx.set_menus([
+        Menu::new("Kilat").items([
+            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Quit Kilat", Quit),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("File Baru…", NewFile),
+            MenuItem::action("Buka Folder…", OpenFolder),
+            MenuItem::separator(),
+            MenuItem::action("Simpan", Save),
+            MenuItem::action("Simpan Semua", SaveAll),
+            MenuItem::separator(),
+            MenuItem::action("Tutup Tab", CloseTab),
+            MenuItem::action("Buka Lagi Tab yang Ditutup", ReopenClosedTab),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::action("Undo", Undo),
+            MenuItem::action("Redo", Redo),
+            MenuItem::separator(),
+            MenuItem::action("Cut", Cut),
+            MenuItem::action("Copy", Copy),
+            MenuItem::action("Paste", Paste),
+            MenuItem::action("Pilih Semua", SelectAll),
+            MenuItem::separator(),
+            MenuItem::action("Cari", Find),
+            MenuItem::action("Ganti", FindReplace),
+            MenuItem::action("Cari di Project", FindInProject),
+            MenuItem::separator(),
+            MenuItem::action("Pilih Kemunculan Berikut", SelectNextOccurrence),
+            MenuItem::action("Toggle Komentar", ToggleLineComment),
+            MenuItem::action("Duplikat Baris", DuplicateLine),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Sidebar", ToggleSidebar),
+            MenuItem::action("Quick Open", QuickOpenFile),
+            MenuItem::separator(),
+            MenuItem::action("Perbesar", ZoomIn),
+            MenuItem::action("Perkecil", ZoomOut),
+            MenuItem::action("Ukuran Normal", ZoomReset),
+            MenuItem::separator(),
+            MenuItem::action("Soft Wrap", ToggleSoftWrap),
+        ]),
+        Menu::new("Go").items([
+            MenuItem::action("Ke Baris…", GoToLine),
+            MenuItem::action("Tab Berikut", NextTab),
+            MenuItem::action("Tab Sebelumnya", PreviousTab),
+        ]),
+    ]);
 }
 
 #[cfg(test)]

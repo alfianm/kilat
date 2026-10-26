@@ -8,7 +8,11 @@ use std::{
 
 use anyhow::Result;
 use gpui_kit::component::{
-    ActiveTheme as _, h_flex, h_resizable, resizable_panel, status_bar::StatusBar, v_flex,
+    ActiveTheme as _, Theme, WindowExt as _, h_flex, h_resizable,
+    input::{Input, InputState},
+    resizable_panel,
+    status_bar::StatusBar,
+    v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -17,8 +21,9 @@ use kilat_editor::{CursorPosition, EditorOptions};
 use kilat_workspace::{FileIndex, Workspace, WorkspaceWatcher};
 
 use crate::{
-    CloseTab, Find, FindInProject, FindReplace, NewFile, NextTab, PreviousTab, QuickOpenFile,
-    ReopenClosedTab, Save, SaveAll, ToggleSidebar,
+    CloseTab, Find, FindInProject, FindReplace, GoToLine, NewFile, NextTab, OpenSettings,
+    PreviousTab, QuickOpenFile, ReopenClosedTab, Save, SaveAll, ToggleSidebar, ZoomIn, ZoomOut,
+    ZoomReset,
     editor_pane::{EditorPane, EditorPaneEvent, PaneConfig, display_path},
     file_tree::{FileTreeEvent, FileTreeView},
     project_search::{ProjectSearch, ProjectSearchEvent},
@@ -27,6 +32,23 @@ use crate::{
 
 const SIDEBAR_WIDTH: f32 = 240.;
 const SETTINGS_POLL: Duration = Duration::from_secs(1);
+const MIN_FONT_SIZE: f32 = 8.;
+const MAX_FONT_SIZE: f32 = 40.;
+
+/// `"12"` → baris 12 kolom 1; `"12:5"` → baris 12 kolom 5 (input 1-based,
+/// hasil 0-based). `None` untuk input tidak valid.
+pub fn parse_line_column(text: &str) -> Option<CursorPosition> {
+    let mut parts = text.trim().splitn(2, ':');
+    let line: u32 = parts.next()?.trim().parse().ok()?;
+    let column: u32 = match parts.next() {
+        Some(column) => column.trim().parse().ok()?,
+        None => 1,
+    };
+    (line >= 1 && column >= 1).then(|| CursorPosition {
+        line: line - 1,
+        column: column - 1,
+    })
+}
 
 /// Penanda perubahan config: mtime + ukuran `settings.toml` dan mtime
 /// terbaru di folder `themes/`.
@@ -84,6 +106,10 @@ pub struct KilatWindow {
     quick_open_visible: bool,
     _quick_open_subscription: Option<Subscription>,
     respect_gitignore: bool,
+    config_dir: Option<ConfigDir>,
+    /// Ukuran font editor dari settings; zoom menambah/mengurangi.
+    base_font_size: f32,
+    zoom: f32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -190,6 +216,9 @@ impl KilatWindow {
             quick_open_visible: false,
             _quick_open_subscription: None,
             respect_gitignore: init.settings.files.respect_gitignore,
+            config_dir: init.config_dir.clone(),
+            base_font_size: init.settings.editor.font_size,
+            zoom: 0.,
             _subscriptions: subscriptions,
         }
     }
@@ -246,6 +275,58 @@ impl KilatWindow {
                 }
             });
         }));
+    }
+
+    fn go_to_line(&mut self, _: &GoToLine, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor_pane.read(cx).active_document().is_none() {
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("baris atau baris:kolom"));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let pane = self.editor_pane.downgrade();
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let input = input.clone();
+            let pane = pane.clone();
+            dialog
+                .title("Ke baris")
+                .child(Input::new(&input))
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let text = input.read(cx).value().to_string();
+                    if let Some(position) = parse_line_column(&text) {
+                        let _ = pane.update(cx, |pane, cx| pane.go_to(position, window, cx));
+                    }
+                    true
+                })
+        });
+    }
+
+    fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(self.zoom + 1., cx);
+    }
+
+    fn zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(self.zoom - 1., cx);
+    }
+
+    fn zoom_reset(&mut self, _: &ZoomReset, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(0., cx);
+    }
+
+    /// Zoom = ukuran font editor dari settings ± langkah 1 px (8–40 px).
+    fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        let size = (self.base_font_size + zoom).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        self.zoom = size - self.base_font_size;
+        Theme::update(cx, |theme| theme.mono_font_size = px(size));
+        cx.notify();
+    }
+
+    fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.config_dir.as_ref().map(ConfigDir::settings_path) else {
+            return;
+        };
+        self.editor_pane
+            .update(cx, |pane, cx| pane.open(path, true, window, cx));
     }
 
     fn find_in_project(&mut self, _: &FindInProject, window: &mut Window, cx: &mut Context<Self>) {
@@ -583,6 +664,11 @@ impl Render for KilatWindow {
             .on_action(cx.listener(Self::reopen_closed_tab))
             .on_action(cx.listener(Self::new_file))
             .on_action(cx.listener(Self::quick_open_file))
+            .on_action(cx.listener(Self::go_to_line))
+            .on_action(cx.listener(Self::zoom_in))
+            .on_action(cx.listener(Self::zoom_out))
+            .on_action(cx.listener(Self::zoom_reset))
+            .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::find_in_project))
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::find_replace))
@@ -1285,5 +1371,57 @@ mod tests {
         assert_eq!(wrap(vcx), Some(false));
         vcx.simulate_keystrokes("alt-z");
         assert_eq!(wrap(vcx), Some(true));
+    }
+
+    #[test]
+    fn parse_line_column_inputs() {
+        use super::parse_line_column;
+        use kilat_editor::CursorPosition;
+        assert_eq!(
+            parse_line_column("12"),
+            Some(CursorPosition {
+                line: 11,
+                column: 0
+            })
+        );
+        assert_eq!(
+            parse_line_column(" 3:7 "),
+            Some(CursorPosition { line: 2, column: 6 })
+        );
+        assert_eq!(parse_line_column("0"), None);
+        assert_eq!(parse_line_column("abc"), None);
+        assert_eq!(parse_line_column("2:"), None);
+    }
+
+    /// T14b: Cmd+= / Cmd+- / Cmd+0 mengubah ukuran font editor.
+    #[gpui_kit::test]
+    fn zoom_changes_editor_font(cx: &mut TestAppContext) {
+        let (_root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "x");
+        let size = |vcx: &mut gpui_kit::VisualTestContext| {
+            vcx.update(|_, cx| {
+                f32::from(gpui_kit::component::ActiveTheme::theme(cx).mono_font_size)
+            })
+        };
+        vcx.simulate_keystrokes("cmd-=");
+        assert_eq!(size(vcx), 14.);
+        vcx.simulate_keystrokes("cmd-- cmd--");
+        assert_eq!(size(vcx), 12.);
+        vcx.simulate_keystrokes("cmd-0");
+        assert_eq!(size(vcx), 13.);
+    }
+
+    /// T14b: Ke baris memindahkan kursor.
+    #[gpui_kit::test]
+    fn go_to_moves_cursor(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "a\nb\ncdef\n");
+        let position = super::parse_line_column("3:3").unwrap();
+        root.update_in(vcx, |root, window, cx| {
+            root.editor_pane
+                .update(cx, |pane, cx| pane.go_to(position, window, cx))
+        });
+        assert_eq!(
+            vcx.update(|_, cx| backend.cursor(cx)),
+            kilat_editor::CursorPosition { line: 2, column: 2 }
+        );
     }
 }

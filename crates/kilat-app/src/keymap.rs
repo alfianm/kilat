@@ -7,9 +7,10 @@ use gpui_kit::*;
 use kilat_config::Keymap;
 
 use crate::{
-    CloseTab, DuplicateLine, Find, FindInProject, FindReplace, MoveLineDown, MoveLineUp, NewFile,
-    NextTab, PreviousTab, QuickOpenFile, Quit, ReopenClosedTab, Save, SaveAll,
-    SelectNextOccurrence, ToggleLineComment, ToggleSidebar, ToggleSoftWrap,
+    CloseTab, DuplicateLine, Find, FindInProject, FindReplace, GoToLine, MoveLineDown, MoveLineUp,
+    NewFile, NextTab, OpenFolder, OpenSettings, PreviousTab, QuickOpenFile, Quit, ReopenClosedTab,
+    Save, SaveAll, SelectNextOccurrence, ToggleLineComment, ToggleSidebar, ToggleSoftWrap, ZoomIn,
+    ZoomOut, ZoomReset,
 };
 
 /// Aksi GPUI untuk nama aksi di keymap. `None` untuk aksi yang belum
@@ -33,6 +34,12 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
         "move_line_up" => Box::new(MoveLineUp),
         "move_line_down" => Box::new(MoveLineDown),
         "toggle_soft_wrap" => Box::new(ToggleSoftWrap),
+        "open_folder" => Box::new(OpenFolder),
+        "go_to_line" => Box::new(GoToLine),
+        "zoom_in" => Box::new(ZoomIn),
+        "zoom_out" => Box::new(ZoomOut),
+        "zoom_reset" => Box::new(ZoomReset),
+        "open_settings" => Box::new(OpenSettings),
         "save" => Box::new(Save),
         "save_all" => Box::new(SaveAll),
         "undo" => Box::new(Undo),
@@ -118,6 +125,16 @@ mod tests {
                     "keystroke default `{key}` untuk {action} tidak valid"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn every_default_action_is_implemented() {
+        for (action, _) in DEFAULT_BINDINGS {
+            assert!(
+                action_for(action).is_some(),
+                "aksi `{action}` belum dipetakan"
+            );
         }
     }
 

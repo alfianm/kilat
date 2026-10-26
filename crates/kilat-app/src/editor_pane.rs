@@ -1026,6 +1026,13 @@ impl EditorPane {
         }
     }
 
+    /// Pindahkan kursor tab aktif (Ke baris).
+    pub fn go_to(&mut self, position: CursorPosition, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(doc) = self.active_document() {
+            doc.backend.set_cursor(position, window, cx);
+        }
+    }
+
     /// Fokus ke editor tab aktif.
     pub fn focus_active(&self, window: &mut Window, cx: &mut App) {
         if let Some(doc) = self.active_document() {
