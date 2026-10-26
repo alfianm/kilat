@@ -3489,6 +3489,7 @@ dependencies = [
  "gpui-pre",
  "kilat-config",
  "kilat-editor",
+ "kilat-search",
  "kilat-syntax",
  "kilat-theme",
  "kilat-workspace",
@@ -3527,6 +3528,10 @@ dependencies = [
 [[package]]
 name = "kilat-search"
 version = "0.1.0"
+dependencies = [
+ "regex",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "kilat-syntax"

@@ -23,6 +23,8 @@ pub enum DecorationLayer {
     BracketMatch = 0,
     /// Warna kurung bergilir dan kurung tanpa pasangan.
     Brackets = 1,
+    /// Hasil find in file (background).
+    Search = 2,
 }
 
 /// Gaya untuk satu rentang byte; menimpa warna syntax highlight.
@@ -100,6 +102,14 @@ pub trait EditorBackend: 'static {
     fn on_state_change(&self, callback: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription;
     /// Ganti seluruh dekorasi pada `layer`.
     fn set_decorations(&self, layer: DecorationLayer, decorations: &[Decoration], cx: &mut App);
+    /// Pilih rentang byte dan gulir supaya terlihat.
+    fn select_range(&self, range: Range<usize>, window: &mut Window, cx: &mut App);
+    /// Rentang byte seleksi aktif.
+    fn selection(&self, cx: &App) -> Range<usize>;
+    /// Ganti rentang byte dengan `text` (satu langkah undo).
+    fn replace_range(&self, range: Range<usize>, text: &str, window: &mut Window, cx: &mut App);
+    /// Ganti seluruh isi sebagai satu langkah undo (beda dengan `set_text`).
+    fn replace_all_text(&self, text: &str, window: &mut Window, cx: &mut App);
 }
 
 /// Backend v1: `EditorState` + `Editor` dari gpui-component.
@@ -109,7 +119,7 @@ pub struct CodeEditorBackend {
     read_only: Rc<Cell<bool>>,
     /// Satu collection per [`DecorationLayer`], dibuat berurutan di awal
     /// supaya urutan prioritasnya tetap.
-    decorations: Rc<[TextDecorationCollection; 2]>,
+    decorations: Rc<[TextDecorationCollection; 3]>,
 }
 
 impl CodeEditorBackend {
@@ -129,6 +139,7 @@ impl CodeEditorBackend {
         });
         let decorations = state.update(cx, |state, cx| {
             [
+                state.create_decorations_collection(Vec::new(), cx),
                 state.create_decorations_collection(Vec::new(), cx),
                 state.create_decorations_collection(Vec::new(), cx),
             ]
@@ -247,5 +258,30 @@ impl EditorBackend for CodeEditorBackend {
             .map(Decoration::to_text_decoration)
             .collect();
         self.decorations[layer as usize].set(decorations, cx);
+    }
+
+    fn select_range(&self, range: Range<usize>, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |state, cx| {
+            state.set_selected_range(range, cx);
+            state.focus(window, cx);
+        });
+    }
+
+    fn selection(&self, cx: &App) -> Range<usize> {
+        self.state.read(cx).selected_range()
+    }
+
+    fn replace_range(&self, range: Range<usize>, text: &str, window: &mut Window, cx: &mut App) {
+        let text = SharedString::from(text.to_string());
+        self.state.update(cx, |state, cx| {
+            state.set_selected_range(range, cx);
+            state.replace(text, window, cx);
+        });
+    }
+
+    fn replace_all_text(&self, text: &str, window: &mut Window, cx: &mut App) {
+        let text = SharedString::from(text.to_string());
+        self.state
+            .update(cx, |state, cx| state.replace_all(text, window, cx));
     }
 }

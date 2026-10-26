@@ -16,7 +16,10 @@ use kilat_editor::{
 };
 use kilat_syntax::Brackets;
 
-use crate::theme::{KilatTheme, hsla};
+use crate::{
+    find_bar::{FindBar, FindBarEvent},
+    theme::{KilatTheme, hsla},
+};
 use kilat_syntax::LanguageId;
 
 /// Satu file yang terbuka.
@@ -93,6 +96,10 @@ pub struct EditorPane {
     drafts: Option<DraftStore>,
     draft_delay: Duration,
     next_id: u64,
+    /// Find in file; dibuat saat pertama kali Cmd+F.
+    find_bar: Option<Entity<FindBar>>,
+    find_visible: bool,
+    _find_subscription: Option<Subscription>,
     /// Pesan error terakhir (file tidak bisa dibuka), tampil di atas editor.
     error: Option<SharedString>,
     scroll_bench: Option<ScrollBench>,
@@ -133,9 +140,22 @@ impl EditorPane {
             drafts: config.drafts,
             draft_delay: config.draft_delay,
             next_id: 0,
+            find_bar: None,
+            find_visible: false,
+            _find_subscription: None,
             error: None,
             scroll_bench: None,
         }
+    }
+
+    #[cfg(test)]
+    pub fn find_bar(&self) -> Option<Entity<FindBar>> {
+        self.find_bar.clone()
+    }
+
+    #[cfg(test)]
+    pub fn find_visible(&self) -> bool {
+        self.find_visible
     }
 
     pub fn active_document(&self) -> Option<&Document> {
@@ -420,6 +440,12 @@ impl EditorPane {
             }));
         }
         self.schedule_brackets(id, BRACKET_DEBOUNCE, cx);
+        if self.find_visible
+            && self.active == Some(ix)
+            && let Some(find_bar) = &self.find_bar
+        {
+            find_bar.update(cx, |bar, cx| bar.refresh(cx));
+        }
         if became_dirty {
             cx.notify();
         }
@@ -725,12 +751,68 @@ impl EditorPane {
         }
     }
 
+    /// Buka find bar untuk tab aktif (Cmd+F, atau Cmd+Alt+F dengan kolom ganti).
+    pub fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(backend) = self.active_document().map(|doc| doc.backend.clone()) else {
+            return;
+        };
+        let find_bar = match &self.find_bar {
+            Some(find_bar) => find_bar.clone(),
+            None => {
+                let find_bar = cx.new(|cx| FindBar::new(window, cx));
+                self._find_subscription =
+                    Some(cx.subscribe_in(&find_bar, window, Self::on_find_bar_event));
+                self.find_bar = Some(find_bar.clone());
+                find_bar
+            }
+        };
+        self.find_visible = true;
+        find_bar.update(cx, |bar, cx| bar.show(backend, replace, window, cx));
+        cx.notify();
+    }
+
+    fn on_find_bar_event(
+        &mut self,
+        _: &Entity<FindBar>,
+        event: &FindBarEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FindBarEvent::Closed => {
+                self.find_visible = false;
+                if let Some(doc) = self.active_document() {
+                    doc.backend.focus(window, cx);
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    /// Find bar mengikuti tab aktif dan isi dokumen.
+    fn sync_find_bar(&self, cx: &mut Context<Self>) {
+        let (Some(find_bar), true) = (&self.find_bar, self.find_visible) else {
+            return;
+        };
+        let backend = self.active_document().map(|doc| doc.backend.clone());
+        find_bar.update(cx, |bar, cx| {
+            bar.set_target(backend, cx);
+            bar.refresh(cx);
+        });
+    }
+
     fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.documents.len() {
             return;
         }
+        let changed = self.active != Some(ix);
         self.active = Some(ix);
-        self.documents[ix].backend.focus(window, cx);
+        if changed {
+            self.sync_find_bar(cx);
+        }
+        if !self.find_visible {
+            self.documents[ix].backend.focus(window, cx);
+        }
         cx.emit(EditorPaneEvent::ActiveChanged(Some(
             self.documents[ix].path.clone(),
         )));
@@ -791,6 +873,12 @@ impl Render for EditorPane {
             .size_full()
             .bg(theme.background)
             .children(tabs)
+            .when_some(
+                self.find_bar
+                    .clone()
+                    .filter(|_| self.find_visible && doc.is_some()),
+                |pane, find_bar| pane.child(find_bar),
+            )
             .when_some(self.error.clone(), |pane, error| {
                 pane.child(banner(error, theme.danger, theme.danger_foreground))
             })

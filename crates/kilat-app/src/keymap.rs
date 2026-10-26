@@ -1,11 +1,14 @@
 //! Pasang keybinding dari `keymap.toml` ke aksi GPUI.
 
+use std::rc::Rc;
+
 use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::*;
 use kilat_config::Keymap;
 
 use crate::{
-    CloseTab, NewFile, NextTab, PreviousTab, Quit, ReopenClosedTab, Save, SaveAll, ToggleSidebar,
+    CloseTab, Find, FindReplace, NewFile, NextTab, PreviousTab, Quit, ReopenClosedTab, Save,
+    SaveAll, ToggleSidebar,
 };
 
 /// Aksi GPUI untuk nama aksi di keymap. `None` untuk aksi yang belum
@@ -19,6 +22,8 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
         "next_tab" => Box::new(NextTab),
         "previous_tab" => Box::new(PreviousTab),
         "new_file" => Box::new(NewFile),
+        "find" => Box::new(Find),
+        "replace" => Box::new(FindReplace),
         "save" => Box::new(Save),
         "save_all" => Box::new(SaveAll),
         "undo" => Box::new(Undo),
@@ -27,6 +32,12 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
     };
     Some(action)
 }
+
+/// Aksi yang tombol default-nya juga dipakai gpui-component di konteks
+/// `Input` (Cmd+F = Search, Cmd+Shift+F = Replace bawaan). Binding Kilat
+/// didaftarkan ulang di konteks itu supaya menang (binding yang didaftarkan
+/// belakangan menang pada kedalaman konteks yang sama).
+const INPUT_OVERRIDES: &[&str] = &["find", "replace", "find_in_project"];
 
 /// Daftarkan semua binding aktif. Keystroke yang tidak valid dilaporkan ke
 /// log dan dilewati.
@@ -39,12 +50,28 @@ pub fn bind(keymap: &Keymap, cx: &mut App) {
         let Some(action) = action_for(&binding.action) else {
             continue;
         };
-        match KeyBinding::load(keystroke, action, None, false, None, cx) {
-            Ok(key_binding) => bindings.push(key_binding),
-            Err(err) => tracing::warn!(
-                action = binding.action,
-                "keystroke `{keystroke}` tidak valid: {err}"
-            ),
+        let contexts: &[Option<&str>] = if INPUT_OVERRIDES.contains(&binding.action.as_str()) {
+            &[None, Some("Input")]
+        } else {
+            &[None]
+        };
+        for context in contexts {
+            let predicate =
+                context.and_then(|context| KeyBindingContextPredicate::parse(context).ok());
+            match KeyBinding::load(
+                keystroke,
+                action.boxed_clone(),
+                predicate.map(Rc::new),
+                false,
+                None,
+                cx,
+            ) {
+                Ok(key_binding) => bindings.push(key_binding),
+                Err(err) => tracing::warn!(
+                    action = binding.action,
+                    "keystroke `{keystroke}` tidak valid: {err}"
+                ),
+            }
         }
     }
     tracing::debug!(count = bindings.len(), "keybinding dipasang");
@@ -80,6 +107,8 @@ mod tests {
             "next_tab",
             "previous_tab",
             "new_file",
+            "find",
+            "replace",
             "save",
             "save_all",
             "undo",

@@ -15,7 +15,8 @@ use kilat_editor::EditorOptions;
 use kilat_workspace::Workspace;
 
 use crate::{
-    CloseTab, NewFile, NextTab, PreviousTab, ReopenClosedTab, Save, SaveAll, ToggleSidebar,
+    CloseTab, Find, FindReplace, NewFile, NextTab, PreviousTab, ReopenClosedTab, Save, SaveAll,
+    ToggleSidebar,
     editor_pane::{EditorPane, EditorPaneEvent, PaneConfig, display_path},
     file_tree::{FileTreeEvent, FileTreeView},
 };
@@ -242,6 +243,16 @@ impl KilatWindow {
             .update(cx, |tree, cx| tree.new_file(action, window, cx));
     }
 
+    fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_pane
+            .update(cx, |pane, cx| pane.open_find(false, window, cx));
+    }
+
+    fn find_replace(&mut self, _: &FindReplace, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_pane
+            .update(cx, |pane, cx| pane.open_find(true, window, cx));
+    }
+
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
         self.editor_pane
             .update(cx, |pane, cx| pane.save_active(window, cx));
@@ -313,6 +324,8 @@ impl Render for KilatWindow {
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::reopen_closed_tab))
             .on_action(cx.listener(Self::new_file))
+            .on_action(cx.listener(Self::find))
+            .on_action(cx.listener(Self::find_replace))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::save_all))
             .on_action(cx.listener(Self::next_tab))
@@ -612,5 +625,40 @@ mod tests {
             .advance_clock(std::time::Duration::from_secs(2));
         vcx.run_until_parked();
         assert_eq!(brackets(vcx), ["#111111", "#222222", "#333333"]);
+    }
+
+    /// Cmd+F saat editor fokus membuka find bar Kilat, bukan panel Search
+    /// bawaan gpui-component (override konteks `Input`).
+    #[gpui_kit::test]
+    fn cmd_f_opens_kilat_find_bar(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            crate::find_bar::bind_keys(cx);
+            crate::keymap::bind(&Keymap::default(), cx);
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a.txt"), "halo dunia\n").unwrap();
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let file = workspace.root().join("a.txt");
+        let (root, vcx) = open_kilat(
+            cx,
+            MainWindowInit {
+                workspace: Some(workspace),
+                files: vec![file],
+                settings: Settings::default(),
+                drafts: None,
+                config_dir: None,
+                started: Instant::now(),
+            },
+        );
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("cmd-f");
+        vcx.run_until_parked();
+        let visible = root.read_with(vcx, |root, cx| root.editor_pane.read(cx).find_visible());
+        assert!(visible);
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        let visible = root.read_with(vcx, |root, cx| root.editor_pane.read(cx).find_visible());
+        assert!(!visible, "Esc menutup find bar");
     }
 }

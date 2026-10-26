@@ -109,7 +109,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: 3 warna bergilir per kedalaman; kurung di dalam string/komentar tidak diwarnai
   - AC: kurung tanpa pasangan merah + underline; ganti tema di `settings.toml` berlaku tanpa restart
   - Depends on: T5, T8
-- [ ] **T10. Find in file + replace**
+- [x] **T10. Find in file + replace**
+  - Selesai: find bar sendiri di atas editor (Cmd+F, Cmd+Alt+F dengan kolom ganti) memakai `kilat-search` (literal/regex crate `regex`, case-sensitive opsional, batas 100.000 hasil): semua hasil di-highlight live (lapisan dekorasi `Search`, hasil aktif warna berbeda), Enter/Shift+Enter navigasi memutar, toggle regex (Cmd+Alt+R) dan case (Cmd+Alt+C), ganti satu (mendukung `$1`) dan ganti semua (satu langkah undo), Esc menutup. Test: unit kilat-search + gpui test alur lengkap + Cmd+F lewat keymap sungguhan
   - AC: live highlight semua hasil; Enter/Shift+Enter navigasi; toggle regex dan case; replace one/all
   - Depends on: T7
 - [ ] **T11. File watcher: reload otomatis dan banner konflik**
@@ -185,6 +186,7 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T8): `.env` dan dotfile shell (`.bashrc`, `.zshrc`, ...) dideteksi sebagai Shell; `Dockerfile.*` sebagai Dockerfile; `Cargo.lock`/`Pipfile`/`poetry.lock` sebagai TOML.
 - 2026-10-27 (T9): warna kurung memakai `TextDecorationCollection` gpui-component (dekorasi aplikasi menang atas syntax highlight), dua lapisan: pasangan di kursor (background warna selection) lalu warna kurung. Unmatched hanya dilaporkan untuk ()[]{} yang MISSING pasangannya atau berada di node ERROR (bukan `<`/`>` yang juga operator).
 - 2026-10-27 (T9): hot-reload `settings.toml` memakai polling mtime+ukuran tiap 1 detik (tanpa dependency watcher); `HighlightTheme` dibangun lewat format JSON publiknya karena field gaya di gpui-component privat. Format tema Kilat tetap TOML sendiri (ADR-6 belum diputuskan; importer VS Code = T16).
+- 2026-10-27 (T10): panel Search bawaan `EditorState` tidak punya toggle regex, jadi find bar ditulis sendiri. gpui-component mengikat Cmd+F (Search) dan Cmd+Shift+F (Replace) di konteks `Input`; binding Kilat untuk find/replace/find_in_project didaftarkan ulang di konteks `Input` supaya menang (binding belakangan menang pada kedalaman konteks yang sama).
 
 ## Perubahan
 

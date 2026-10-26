@@ -17,6 +17,7 @@ directories.workspace = true
 gpui-kit.workspace = true
 kilat-config.workspace = true
 kilat-editor.workspace = true
+kilat-search.workspace = true
 kilat-syntax.workspace = true
 kilat-theme.workspace = true
 serde_json.workspace = true

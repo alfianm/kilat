@@ -2,6 +2,7 @@
 
 mod editor_pane;
 mod file_tree;
+mod find_bar;
 mod fonts;
 mod keymap;
 mod logging;
@@ -30,6 +31,8 @@ actions!(
         RenameEntry,
         DeleteEntry,
         RevealInFinder,
+        Find,
+        FindReplace,
         NextTab,
         PreviousTab
     ]
@@ -143,6 +146,7 @@ fn load_config() -> Config {
 
 fn bind_global_keys(keymap: &Keymap, cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    find_bar::bind_keys(cx);
     keymap::bind(keymap, cx);
     cx.set_menus([Menu::new("Kilat").items([MenuItem::action("Quit Kilat", Quit)])]);
     cx.on_window_closed(|cx, _| {
