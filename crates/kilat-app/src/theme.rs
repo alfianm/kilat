@@ -120,6 +120,7 @@ pub fn apply(theme: &KilatThemeData, cx: &mut App) {
         ui.status_bar = hsla(c.sidebar);
         ui.status_bar_border = hsla(c.border);
         ui.title_bar = hsla(c.sidebar);
+        ui.title_bar_border = hsla(c.border);
         ui.danger = hsla(c.error);
         ui.warning = hsla(c.warning);
         ui.ring = hsla(c.accent);

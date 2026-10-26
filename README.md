@@ -64,7 +64,7 @@ Tanpa argumen, window kosong terbuka; Cmd+O memilih file dan/atau folder.
 | Aksi | Tombol | Aksi | Tombol |
 | --- | --- | --- | --- |
 | Quick open | Cmd+P | Find / replace | Cmd+F / Cmd+Option+F |
-| Find in project | Cmd+Shift+F | Toggle sidebar | Cmd+B |
+| Find in project | Cmd+Shift+F | Toggle sidebar | Cmd+B / ikon di title bar |
 | File baru / buka file/folder | Cmd+N / Cmd+O | Simpan / simpan semua | Cmd+S / Cmd+Option+S |
 | Tutup tab / buka lagi | Cmd+W / Cmd+Shift+T | Tab berikut / sebelumnya | Cmd+Option+→ / ← |
 | Ke baris | Cmd+G | Pilih kemunculan berikut | Cmd+D |
@@ -128,6 +128,7 @@ terlama 4,4 ms.
 | Scroll diukur di app sungguhan dengan layar aktif | ⏳ T5b |
 | Importer tema VS Code (`themes/<nama>.json`) | ✅ T16 |
 | Buka file/folder dari Finder, `open -a Kilat`, Cmd+O untuk file | ✅ T17 |
+| Tombol buka/tutup sidebar di title bar | ✅ T18 |
 
 Di luar scope v1: LSP, terminal, git panel, AI, extension, formatter (lihat PRD).
 

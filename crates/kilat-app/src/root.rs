@@ -8,7 +8,9 @@ use std::{
 
 use anyhow::Result;
 use gpui_kit::component::{
-    ActiveTheme as _, Theme, WindowExt as _, h_flex, h_resizable,
+    ActiveTheme as _, IconName, Selectable as _, Sizable as _, Theme, TitleBar, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex, h_resizable,
     input::{Input, InputState},
     resizable_panel,
     status_bar::StatusBar,
@@ -118,14 +120,17 @@ pub fn open_main_window(
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<KilatWindow>)> {
     let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+    // Title bar digambar sendiri (`TitleBar`) supaya tombol sidebar bisa
+    // berada di samping tombol window, seperti Finder/Xcode. Judul tetap
+    // diset untuk menu Window dan Mission Control.
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(640.), px(400.))),
         titlebar: Some(TitlebarOptions {
             title: Some(window_title(init.workspace.as_ref()).into()),
-            ..Default::default()
+            ..TitleBar::title_bar_options()
         }),
-        ..Default::default()
+        ..TitleBar::window_options()
     };
     let started = init.started;
 
@@ -639,6 +644,47 @@ impl KilatWindow {
             .update(cx, |pane, cx| pane.activate_relative(-1, window, cx));
     }
 
+    /// Title bar: tombol buka/tutup sidebar (sama dengan Cmd+B) di samping
+    /// tombol window, judul di tengah.
+    fn render_title_bar(&self, cx: &mut Context<Self>) -> TitleBar {
+        let tooltip = if self.sidebar_open {
+            "Sembunyikan sidebar"
+        } else {
+            "Tampilkan sidebar"
+        };
+        let toggle = Button::new("sidebar-toggle")
+            .ghost()
+            .small()
+            .icon(IconName::PanelLeft)
+            .selected(self.sidebar_open)
+            .accessibility_label(tooltip)
+            .tooltip_with_action(tooltip, &ToggleSidebar, None)
+            .debug_selector(|| "sidebar-toggle".into())
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_sidebar(&ToggleSidebar, window, cx)
+            }));
+        let theme = cx.theme();
+        TitleBar::new()
+            .child(
+                // Mouse down tidak diteruskan ke title bar: klik tombol tidak
+                // menggeser window dan double-click tidak memperbesarnya.
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(toggle),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(window_title(self.workspace.as_ref())),
+            )
+    }
+
     fn status_left(&self, cx: &App) -> SharedString {
         let root = self.workspace.as_ref().map(|ws| ws.root());
         match self.editor_pane.read(cx).active_document() {
@@ -679,6 +725,7 @@ fn log_startup(started: Instant) {
 impl Render for KilatWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = self.render_sidebar(cx).into_any_element();
+        let title_bar = self.render_title_bar(cx);
         let status_left = self.status_left(cx);
         let status_right = self.status_right(cx);
         let theme = cx.theme();
@@ -708,6 +755,7 @@ impl Render for KilatWindow {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
+            .child(title_bar)
             .child(
                 div().flex_1().min_h_0().w_full().child(
                     h_resizable("kilat-main")
@@ -1437,6 +1485,29 @@ mod tests {
         assert_eq!(size(vcx), 12.);
         vcx.simulate_keystrokes("cmd-0");
         assert_eq!(size(vcx), 13.);
+    }
+
+    /// Tombol ikon di title bar membuka/menutup sidebar (selain Cmd+B).
+    #[gpui_kit::test]
+    fn title_bar_button_toggles_sidebar(cx: &mut TestAppContext) {
+        let (root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "x");
+        let click_toggle = |vcx: &mut gpui_kit::VisualTestContext| {
+            let bounds = vcx
+                .debug_bounds("sidebar-toggle")
+                .expect("tombol sidebar dirender");
+            vcx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
+            vcx.run_until_parked();
+        };
+        let open = |vcx: &mut gpui_kit::VisualTestContext| {
+            root.read_with(vcx, |root, _| root.sidebar_open)
+        };
+        assert!(open(vcx));
+        click_toggle(vcx);
+        assert!(!open(vcx));
+        click_toggle(vcx);
+        assert!(open(vcx));
+        vcx.simulate_keystrokes("cmd-b");
+        assert!(!open(vcx));
     }
 
     /// T14b: Ke baris memindahkan kursor.
