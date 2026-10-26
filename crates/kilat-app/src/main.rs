@@ -6,6 +6,7 @@ mod fonts;
 mod keymap;
 mod logging;
 mod root;
+mod theme;
 
 use std::{path::PathBuf, time::Instant};
 
@@ -59,6 +60,7 @@ fn main() -> Result<()> {
             tracing::debug!(ms = started.elapsed().as_millis(), "platform siap");
             gpui_kit::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
+            theme::apply(&theme::load(&config.settings, config.dir.as_ref()), cx);
             bind_global_keys(&config.keymap, cx);
             fonts::apply_editor_font(&config.settings.editor, cx);
             tracing::debug!(ms = started.elapsed().as_millis(), "gpui_kit::init selesai");
@@ -68,6 +70,7 @@ fn main() -> Result<()> {
                 files: args.files,
                 settings: config.settings,
                 drafts: config.drafts,
+                config_dir: config.dir,
                 started,
             };
             if let Err(err) = root::open_main_window(init, cx) {
@@ -110,6 +113,7 @@ pub struct Config {
     pub keymap: Keymap,
     /// `None` kalau home/config tidak tersedia; draft autosave dinonaktifkan.
     pub drafts: Option<DraftStore>,
+    pub dir: Option<ConfigDir>,
 }
 
 /// Muat `settings.toml` dan `keymap.toml`. Tidak pernah gagal: masalah apa pun
@@ -123,6 +127,7 @@ fn load_config() -> Config {
                 settings: Settings::default(),
                 keymap: Keymap::default(),
                 drafts: None,
+                dir: None,
             };
         }
     };
@@ -132,6 +137,7 @@ fn load_config() -> Config {
         settings: settings.value,
         keymap: keymap.value,
         drafts: Some(DraftStore::new(dir.drafts_path())),
+        dir: Some(dir),
     }
 }
 

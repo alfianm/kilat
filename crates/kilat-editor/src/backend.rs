@@ -1,9 +1,11 @@
 //! Trait `EditorBackend` dan implementasinya di atas `EditorState`
 //! gpui-component.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position, TabSize};
+use gpui_kit::component::input::{
+    Editor, EditorState, InputEvent, Position, TabSize, TextDecoration, TextDecorationCollection,
+};
 use gpui_kit::*;
 use kilat_syntax::LanguageId;
 
@@ -12,6 +14,43 @@ use kilat_syntax::LanguageId;
 pub struct CursorPosition {
     pub line: u32,
     pub column: u32,
+}
+
+/// Lapisan dekorasi. Lapisan yang lebih awal menang saat tumpang tindih.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DecorationLayer {
+    /// Highlight pasangan kurung di posisi kursor (background).
+    BracketMatch = 0,
+    /// Warna kurung bergilir dan kurung tanpa pasangan.
+    Brackets = 1,
+}
+
+/// Gaya untuk satu rentang byte; menimpa warna syntax highlight.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decoration {
+    pub range: Range<usize>,
+    pub color: Option<Hsla>,
+    pub background: Option<Hsla>,
+    /// Garis bawah dengan warna ini.
+    pub underline: Option<Hsla>,
+}
+
+impl Decoration {
+    fn to_text_decoration(&self) -> TextDecoration {
+        TextDecoration::new(
+            self.range.clone(),
+            HighlightStyle {
+                color: self.color,
+                background_color: self.background,
+                underline: self.underline.map(|color| UnderlineStyle {
+                    thickness: px(1.),
+                    color: Some(color),
+                    wavy: false,
+                }),
+                ..Default::default()
+            },
+        )
+    }
 }
 
 /// Opsi editor dari `settings.toml`.
@@ -55,6 +94,12 @@ pub trait EditorBackend: 'static {
     fn element(&self, font_family: SharedString, font_size: Pixels, cx: &App) -> AnyElement;
     /// Langganan perubahan isi oleh user (bukan oleh `set_text`).
     fn on_change(&self, callback: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription;
+    /// Offset byte kursor aktif.
+    fn cursor_offset(&self, cx: &App) -> usize;
+    /// Langganan setiap kali state editor berubah (termasuk kursor pindah).
+    fn on_state_change(&self, callback: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription;
+    /// Ganti seluruh dekorasi pada `layer`.
+    fn set_decorations(&self, layer: DecorationLayer, decorations: &[Decoration], cx: &mut App);
 }
 
 /// Backend v1: `EditorState` + `Editor` dari gpui-component.
@@ -62,6 +107,9 @@ pub trait EditorBackend: 'static {
 pub struct CodeEditorBackend {
     state: Entity<EditorState>,
     read_only: Rc<Cell<bool>>,
+    /// Satu collection per [`DecorationLayer`], dibuat berurutan di awal
+    /// supaya urutan prioritasnya tetap.
+    decorations: Rc<[TextDecorationCollection; 2]>,
 }
 
 impl CodeEditorBackend {
@@ -79,9 +127,16 @@ impl CodeEditorBackend {
                 })
                 .soft_wrap(options.soft_wrap)
         });
+        let decorations = state.update(cx, |state, cx| {
+            [
+                state.create_decorations_collection(Vec::new(), cx),
+                state.create_decorations_collection(Vec::new(), cx),
+            ]
+        });
         Self {
             state,
             read_only: Rc::new(Cell::new(false)),
+            decorations: Rc::new(decorations),
         }
     }
 
@@ -176,5 +231,21 @@ impl EditorBackend for CodeEditorBackend {
                 callback(cx);
             }
         })
+    }
+
+    fn cursor_offset(&self, cx: &App) -> usize {
+        self.state.read(cx).cursor()
+    }
+
+    fn on_state_change(&self, callback: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription {
+        cx.observe(&self.state, move |_, cx| callback(cx))
+    }
+
+    fn set_decorations(&self, layer: DecorationLayer, decorations: &[Decoration], cx: &mut App) {
+        let decorations = decorations
+            .iter()
+            .map(Decoration::to_text_decoration)
+            .collect();
+        self.decorations[layer as usize].set(decorations, cx);
     }
 }

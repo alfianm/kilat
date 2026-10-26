@@ -33,3 +33,27 @@ fn highlight_10k_lines_under_100ms() {
         "parse + highlight 10.000 baris: {best:?}"
     );
 }
+
+/// Bracket colorization dihitung ulang di background setelah edit; harus
+/// cukup cepat untuk file 10.000 baris.
+#[test]
+fn brackets_10k_lines_under_100ms() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/sample-project/core/src/big.rs");
+    let source = fs::read_to_string(&path).unwrap();
+    kilat_syntax::brackets(LanguageId::Rust, "fn warmup() {}").unwrap();
+
+    let mut best = Duration::MAX;
+    for _ in 0..5 {
+        let started = Instant::now();
+        let result = kilat_syntax::brackets(LanguageId::Rust, &source).unwrap();
+        best = best.min(started.elapsed());
+        assert!(result.pairs.len() > 3_000);
+        assert!(result.unmatched.is_empty());
+    }
+    println!("brackets 10.000 baris: {best:?}");
+    assert!(
+        best < Duration::from_millis(100),
+        "brackets 10.000 baris: {best:?}"
+    );
+}

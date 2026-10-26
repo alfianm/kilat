@@ -1,10 +1,12 @@
 //! `kilat-syntax`: registry bahasa, grammar tree-sitter yang di-link statis,
 //! query highlight/injection/bracket, dan pemetaan capture → scope tema.
 
+mod brackets;
 mod highlight;
 pub mod language;
 mod scope;
 
+pub use brackets::{BracketPair, Brackets, brackets};
 pub use highlight::{Span, highlight, parse};
 pub use language::{
     Language, LanguageId, all as all_languages, by_name, detect, detect_with_first_line,

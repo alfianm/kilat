@@ -104,7 +104,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: file Blade: PHP, HTML, dan JS di `<script>` berwarna sesuai bahasanya masing-masing
   - AC: Vue SFC: template, script TS, style berwarna sesuai; golden test tiap bahasa
   - Depends on: T4
-- [ ] **T9. Bracket pair colorization + format tema TOML + tema "Kilat Dark"**
+- [x] **T9. Bracket pair colorization + format tema TOML + tema "Kilat Dark"**
+  - Selesai: `kilat_syntax::brackets` (pasangan dari `brackets.scm` di semua lapisan injeksi, kedalaman, kurung tanpa pasangan dari node MISSING/ERROR; 79 ms untuk 10.000 baris) dihitung di background (debounce 120 ms) dan dipasang sebagai `TextDecoration` (menimpa warna syntax); pasangan di kursor diberi background; format tema TOML `kilat-theme` + tema bawaan Kilat Dark (One Dark) + tema user di `<config>/themes/<nama>.toml`; tema dipetakan ke warna UI dan `HighlightTheme` gpui-component; `settings.toml` dipantau (polling 1 detik) → tema, warna kurung, font diterapkan ulang tanpa restart. Test: kedalaman/string/komentar/unmatched/generic/injeksi, warna per kedalaman di pane, hot-reload lewat gpui test
   - AC: 3 warna bergilir per kedalaman; kurung di dalam string/komentar tidak diwarnai
   - AC: kurung tanpa pasangan merah + underline; ganti tema di `settings.toml` berlaku tanpa restart
   - Depends on: T5, T8
@@ -182,6 +183,8 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T8): Blade: tidak ada crate resmi → git submodule `crates/kilat-syntax/grammars/tree-sitter-blade` (EmranMR, MIT, tag v0.12.3, ABI 15) di-compile `build.rs` dengan `cc` (=1.2.67, versi 1.2.x dipaksa `tree-sitter-sequel`). Satu-satunya `unsafe` di workspace: deklarasi FFI `tree_sitter_blade` (modul kecil dengan `#[allow(unsafe_code)]`).
 - 2026-10-27 (T8): query Vue (nvim-treesitter) dan injeksi HTML-nya memakai predikat Neovim (`#lua-match?`, `#gsub!`) yang tidak dievaluasi binding Rust, jadi query Vue ditulis ulang. Pola `envoy` Blade (`#has-ancestor?`) dibuang. Capture Markdown diganti ke nama tema editor (`title`, `link_uri`, `link_text`, `emphasis`, `emphasis.strong`).
 - 2026-10-27 (T8): `.env` dan dotfile shell (`.bashrc`, `.zshrc`, ...) dideteksi sebagai Shell; `Dockerfile.*` sebagai Dockerfile; `Cargo.lock`/`Pipfile`/`poetry.lock` sebagai TOML.
+- 2026-10-27 (T9): warna kurung memakai `TextDecorationCollection` gpui-component (dekorasi aplikasi menang atas syntax highlight), dua lapisan: pasangan di kursor (background warna selection) lalu warna kurung. Unmatched hanya dilaporkan untuk ()[]{} yang MISSING pasangannya atau berada di node ERROR (bukan `<`/`>` yang juga operator).
+- 2026-10-27 (T9): hot-reload `settings.toml` memakai polling mtime+ukuran tiap 1 detik (tanpa dependency watcher); `HighlightTheme` dibangun lewat format JSON publiknya karena field gaya di gpui-component privat. Format tema Kilat tetap TOML sendiri (ADR-6 belum diputuskan; importer VS Code = T16).
 
 ## Perubahan
 

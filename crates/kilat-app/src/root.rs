@@ -10,7 +10,7 @@ use gpui_kit::component::{
     ActiveTheme as _, h_resizable, resizable_panel, status_bar::StatusBar, v_flex,
 };
 use gpui_kit::*;
-use kilat_config::{DraftStore, Settings};
+use kilat_config::{ConfigDir, DraftStore, Settings};
 use kilat_editor::EditorOptions;
 use kilat_workspace::Workspace;
 
@@ -21,6 +21,22 @@ use crate::{
 };
 
 const SIDEBAR_WIDTH: f32 = 240.;
+const SETTINGS_POLL: Duration = Duration::from_secs(1);
+
+/// Penanda perubahan config: mtime + ukuran `settings.toml` dan mtime
+/// terbaru di folder `themes/`.
+fn settings_stamp(dir: &ConfigDir) -> Option<(SystemTime, u64, Option<SystemTime>)> {
+    let meta = std::fs::metadata(dir.settings_path()).ok()?;
+    let themes = std::fs::read_dir(dir.root().join("themes"))
+        .ok()
+        .and_then(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| entry.metadata().ok()?.modified().ok())
+                .max()
+        });
+    Some((meta.modified().ok()?, meta.len(), themes))
+}
 
 /// Semua yang dibutuhkan untuk membuka window utama.
 pub struct MainWindowInit {
@@ -29,6 +45,8 @@ pub struct MainWindowInit {
     pub files: Vec<PathBuf>,
     pub settings: Settings,
     pub drafts: Option<DraftStore>,
+    /// Folder config untuk hot-reload `settings.toml` (dan tema user).
+    pub config_dir: Option<ConfigDir>,
     pub started: Instant,
 }
 
@@ -110,6 +128,9 @@ impl KilatWindow {
             }
         });
 
+        if let Some(dir) = init.config_dir.clone() {
+            Self::watch_settings(dir, window, cx);
+        }
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         Self {
@@ -120,6 +141,36 @@ impl KilatWindow {
             focus_handle,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Polling mtime `settings.toml` dan folder `themes/` tiap detik; kalau
+    /// berubah, tema dan font diterapkan ulang tanpa restart.
+    fn watch_settings(dir: ConfigDir, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut last = settings_stamp(&dir);
+            loop {
+                cx.background_executor().timer(SETTINGS_POLL).await;
+                let stamp = settings_stamp(&dir);
+                if stamp == last {
+                    continue;
+                }
+                last = stamp;
+                let reloaded = this.update_in(cx, |this, _, cx| this.reload_settings(&dir, cx));
+                if reloaded.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn reload_settings(&mut self, dir: &ConfigDir, cx: &mut Context<Self>) {
+        let settings = Settings::load(dir).value;
+        crate::theme::apply(&crate::theme::load(&settings, Some(dir)), cx);
+        crate::fonts::apply_editor_font(&settings.editor, cx);
+        self.editor_pane
+            .update(cx, |pane, cx| pane.refresh_theme(cx));
+        cx.notify();
     }
 
     fn on_file_tree_event(
@@ -347,6 +398,7 @@ mod tests {
                     files: vec![file.clone()],
                     settings: Settings::default(),
                     drafts: None,
+                    config_dir: None,
                     started: Instant::now(),
                 },
                 window,
@@ -390,6 +442,7 @@ mod tests {
                     files: vec![file.clone()],
                     settings: Settings::default(),
                     drafts: None,
+                    config_dir: None,
                     started: Instant::now(),
                 },
                 window,
@@ -452,6 +505,7 @@ mod tests {
                 files: Vec::new(),
                 settings: Settings::default(),
                 drafts: None,
+                config_dir: None,
                 started: Instant::now(),
             },
         );
@@ -511,5 +565,52 @@ mod tests {
         });
         vcx.run_until_parked();
         assert_eq!(active(vcx), Some(root_dir.join("lib/lama.rs")));
+    }
+
+    /// AC T9: mengganti tema/warna kurung di `settings.toml` berlaku tanpa
+    /// restart.
+    #[gpui_kit::test]
+    fn settings_change_applies_without_restart(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = kilat_config::ConfigDir::new(tmp.path().join("config"));
+        let settings = Settings::load(&dir).value;
+        cx.update(|cx| crate::theme::apply(&crate::theme::load(&settings, Some(&dir)), cx));
+
+        let (_root, vcx) = open_kilat(
+            cx,
+            MainWindowInit {
+                workspace: None,
+                files: Vec::new(),
+                settings,
+                drafts: None,
+                config_dir: Some(dir.clone()),
+                started: Instant::now(),
+            },
+        );
+        vcx.run_until_parked();
+        let brackets = |vcx: &mut gpui_kit::VisualTestContext| {
+            vcx.update(|_, cx| {
+                cx.global::<crate::theme::KilatTheme>()
+                    .0
+                    .brackets
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(brackets(vcx), ["#FFD700", "#DA70D6", "#179FFF"]);
+
+        // Beri jeda supaya mtime pasti berubah, lalu ubah settings.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let text = fs::read_to_string(dir.settings_path()).unwrap().replace(
+            "bracket_colors = [\"#FFD700\", \"#DA70D6\", \"#179FFF\"]",
+            "bracket_colors = [\"#111111\", \"#222222\", \"#333333\"]",
+        );
+        fs::write(dir.settings_path(), text).unwrap();
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        vcx.run_until_parked();
+        assert_eq!(brackets(vcx), ["#111111", "#222222", "#333333"]);
     }
 }

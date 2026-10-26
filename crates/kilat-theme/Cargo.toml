@@ -1,0 +1,17 @@
+[package]
+name = "kilat-theme"
+description = "Kilat: format tema TOML dan tema bawaan Kilat Dark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kilat-syntax.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -37,6 +37,21 @@ pub(crate) struct Config {
     highlights: Query,
     capture_names: Vec<Arc<str>>,
     injections: Option<Query>,
+    pub(crate) brackets: Option<Query>,
+}
+
+/// Satu tree hasil parse: dokumen utama atau satu lapisan injection.
+pub(crate) struct Layer {
+    pub(crate) language: LanguageId,
+    pub(crate) config: Arc<Config>,
+    pub(crate) tree: Tree,
+}
+
+/// Query tanpa pola (hanya komentar/kosong) dianggap tidak ada.
+fn has_patterns(source: &str) -> bool {
+    source
+        .lines()
+        .any(|line| !line.trim().is_empty() && !line.trim_start().starts_with(';'))
 }
 
 fn configs() -> &'static Mutex<HashMap<LanguageId, Arc<Config>>> {
@@ -61,10 +76,15 @@ pub(crate) fn config(id: LanguageId) -> Result<Arc<Config>, SyntaxError> {
         })
     };
     let highlights = compile(language.highlights)?;
-    let injections = if language.injections.trim().is_empty() {
-        None
-    } else {
+    let injections = if has_patterns(language.injections) {
         Some(compile(language.injections)?)
+    } else {
+        None
+    };
+    let brackets = if has_patterns(language.brackets) {
+        Some(compile(language.brackets)?)
+    } else {
+        None
     };
     let capture_names = highlights
         .capture_names()
@@ -76,6 +96,7 @@ pub(crate) fn config(id: LanguageId) -> Result<Arc<Config>, SyntaxError> {
         highlights,
         capture_names,
         injections,
+        brackets,
     });
 
     if let Ok(mut cache) = configs().lock() {
@@ -109,27 +130,65 @@ fn parse_with(
         .ok_or_else(|| SyntaxError::Parse("parser berhenti tanpa tree".into()))
 }
 
+/// Parse `source` beserta semua lapisan injection (pre-order: induk sebelum
+/// anak-anaknya).
+pub(crate) fn parse_layers(id: LanguageId, source: &str) -> Result<Vec<Layer>, SyntaxError> {
+    let config = config(id)?;
+    let tree = parse_with(&config.grammar, source, &[])?;
+    let mut layers = Vec::new();
+    push_layers(id, config, tree, source, 0, &mut layers);
+    Ok(layers)
+}
+
+fn push_layers(
+    language: LanguageId,
+    config: Arc<Config>,
+    tree: Tree,
+    source: &str,
+    depth: usize,
+    out: &mut Vec<Layer>,
+) {
+    let children = if depth < MAX_INJECTION_DEPTH {
+        injection_layers(&config, &tree, source)
+    } else {
+        Vec::new()
+    };
+    out.push(Layer {
+        language,
+        config,
+        tree,
+    });
+    for (child_language, ranges) in children {
+        let Ok(child) = config_for_injection(child_language) else {
+            continue;
+        };
+        let Ok(child_tree) = parse_with(&child.grammar, source, &ranges) else {
+            continue;
+        };
+        push_layers(child_language, child, child_tree, source, depth + 1, out);
+    }
+}
+
 /// Highlight seluruh `source`. Hasil: span tidak tumpang tindih, terurut.
 pub fn highlight(id: LanguageId, source: &str) -> Result<Vec<Span>, SyntaxError> {
     if !id.language().has_grammar() {
         return Ok(Vec::new());
     }
-    let config = config(id)?;
-    let tree = parse_with(&config.grammar, source, &[])?;
     let mut captures = Vec::new();
-    collect_layer(id, &config, &tree, source, 0, &mut captures);
+    for layer in parse_layers(id, source)? {
+        collect_layer(
+            layer.language,
+            &layer.config,
+            &layer.tree,
+            source,
+            &mut captures,
+        );
+    }
     Ok(flatten(source.len(), captures))
 }
 
-/// Capture mentah dalam urutan prioritas (belakangan menimpa).
-fn collect_layer(
-    id: LanguageId,
-    config: &Config,
-    tree: &Tree,
-    source: &str,
-    depth: usize,
-    out: &mut Vec<Span>,
-) {
+/// Capture mentah satu lapisan dalam urutan prioritas (belakangan menimpa).
+fn collect_layer(id: LanguageId, config: &Config, tree: &Tree, source: &str, out: &mut Vec<Span>) {
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&config.highlights, tree.root_node(), source.as_bytes());
     let mut last: Option<Span> = None;
@@ -153,19 +212,6 @@ fn collect_layer(
             last = Some(span.clone());
             out.push(span);
         }
-    }
-
-    if depth >= MAX_INJECTION_DEPTH {
-        return;
-    }
-    for (language, ranges) in injection_layers(config, tree, source) {
-        let Ok(child) = config_for_injection(language) else {
-            continue;
-        };
-        let Ok(child_tree) = parse_with(&child.grammar, source, &ranges) else {
-            continue;
-        };
-        collect_layer(language, &child, &child_tree, source, depth + 1, out);
     }
 }
 

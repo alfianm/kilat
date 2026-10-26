@@ -1,0 +1,36 @@
+# Kilat Dark: palet mendekati One Dark.
+name = "kilat-dark"
+appearance = "dark"
+
+[colors]
+background = "#282C34"
+foreground = "#ABB2BF"
+selection = "#3E4451"
+cursor = "#528BFF"
+line_highlight = "#2C313C"
+gutter = "#4B5263"
+gutter_active = "#ABB2BF"
+sidebar = "#21252B"
+border = "#181A1F"
+muted = "#7F848E"
+accent = "#61AFEF"
+error = "#E06C75"
+warning = "#E5C07B"
+
+[syntax]
+keyword = "#C678DD"
+function = "#61AFEF"
+type = "#E5C07B"
+variable = "#E06C75"
+parameter = "#D19A66"
+property = "#E06C75"
+string = "#98C379"
+constant = "#D19A66"
+comment = "#7F848E"
+tag = "#E06C75"
+punctuation = "#ABB2BF"
+operator = "#56B6C2"
+
+[brackets]
+colors = ["#FFD700", "#DA70D6", "#179FFF"]
+unmatched = "#FF5555"

@@ -2,6 +2,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -10,8 +11,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use kilat_config::DraftStore;
 use kilat_editor::{
-    CodeEditorBackend, EditorBackend, EditorOptions, LoadedFile, SaveError, load_file, save_file,
+    CodeEditorBackend, Decoration, DecorationLayer, EditorBackend, EditorOptions, LoadedFile,
+    SaveError, load_file, save_file,
 };
+use kilat_syntax::Brackets;
+
+use crate::theme::{KilatTheme, hsla};
 use kilat_syntax::LanguageId;
 
 /// Satu file yang terbuka.
@@ -35,7 +40,14 @@ pub struct Document {
     /// Isi dipulihkan dari draft sesi sebelumnya.
     pub restored_draft: bool,
     draft_task: Option<Task<()>>,
+    /// Pasangan kurung terakhir yang dihitung (untuk warna dan kursor).
+    brackets: Option<Arc<Brackets>>,
+    bracket_task: Option<Task<()>>,
+    /// Kurung yang sedang di-highlight karena kursor, untuk menghindari
+    /// update dekorasi yang tidak perlu.
+    matched_at: Option<usize>,
     _change: Subscription,
+    _state: Subscription,
 }
 
 impl Document {
@@ -51,6 +63,8 @@ impl Document {
     }
 }
 
+/// Jeda setelah ketikan terakhir sebelum kurung dihitung ulang.
+const BRACKET_DEBOUNCE: Duration = Duration::from_millis(120);
 /// Jumlah tab tertutup yang diingat untuk Cmd+Shift+T.
 const MAX_CLOSED: usize = 20;
 const TAB_HEIGHT: f32 = 32.;
@@ -217,6 +231,13 @@ impl EditorPane {
             }),
             cx,
         );
+        let pane = cx.weak_entity();
+        let state = backend.on_state_change(
+            Box::new(move |cx| {
+                let _ = pane.update(cx, |pane, cx| pane.update_bracket_match(id, cx));
+            }),
+            cx,
+        );
         tracing::info!(
             path = %file.path.display(),
             language = file.language.name(),
@@ -237,10 +258,15 @@ impl EditorPane {
             version: 0,
             restored_draft,
             draft_task: None,
+            brackets: None,
+            bracket_task: None,
+            matched_at: None,
             _change: change,
+            _state: state,
         };
         self.error = None;
         let ix = self.insert_document(document);
+        self.schedule_brackets(id, Duration::ZERO, cx);
         self.activate(ix, window, cx);
 
         if let Some(total) = bench_lines
@@ -393,9 +419,122 @@ impl EditorPane {
                 let _ = this.update(cx, |this, cx| this.write_draft(id, cx));
             }));
         }
+        self.schedule_brackets(id, BRACKET_DEBOUNCE, cx);
         if became_dirty {
             cx.notify();
         }
+    }
+
+    /// Hitung ulang pasangan kurung dokumen `id` di background setelah
+    /// `delay` (debounce saat mengetik).
+    fn schedule_brackets(&mut self, id: u64, delay: Duration, cx: &mut Context<Self>) {
+        let Some(ix) = self.index_of_id(id) else {
+            return;
+        };
+        let doc = &mut self.documents[ix];
+        if doc.large || !doc.language.language().has_grammar() {
+            return;
+        }
+        let language = doc.language;
+        let backend = doc.backend.clone();
+        doc.bracket_task = Some(cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let Ok((text, version)) = this.update(cx, |this, cx| {
+                let version = this
+                    .index_of_id(id)
+                    .map(|ix| this.documents[ix].version)
+                    .unwrap_or_default();
+                (backend.text(cx), version)
+            }) else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move { kilat_syntax::brackets(language, &text) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(ix) = this.index_of_id(id) else {
+                    return;
+                };
+                if this.documents[ix].version != version {
+                    return;
+                }
+                match result {
+                    Ok(brackets) => {
+                        this.documents[ix].brackets = Some(Arc::new(brackets));
+                        this.documents[ix].matched_at = None;
+                        this.apply_bracket_colors(ix, cx);
+                        this.update_bracket_match(id, cx);
+                    }
+                    Err(err) => tracing::debug!("bracket: {err}"),
+                }
+            });
+        }));
+    }
+
+    /// Warnai semua kurung dokumen `ix` sesuai tema aktif.
+    fn apply_bracket_colors(&self, ix: usize, cx: &mut App) {
+        let doc = &self.documents[ix];
+        let Some(brackets) = doc.brackets.clone() else {
+            return;
+        };
+        let theme = cx.try_global::<KilatTheme>().map(|theme| theme.0.clone());
+        let Some(theme) = theme else {
+            return;
+        };
+        let decorations = bracket_decorations(&brackets, &theme);
+        doc.backend
+            .set_decorations(DecorationLayer::Brackets, &decorations, cx);
+    }
+
+    /// Background tipis pada pasangan kurung di posisi kursor.
+    fn update_bracket_match(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(ix) = self.index_of_id(id) else {
+            return;
+        };
+        let cursor = self.documents[ix].backend.cursor_offset(cx);
+        let doc = &self.documents[ix];
+        let pair = doc
+            .brackets
+            .as_ref()
+            .and_then(|brackets| brackets.pair_at(cursor))
+            .map(|pair| (pair.open.clone(), pair.close.clone()));
+        let key = pair.as_ref().map(|(open, _)| open.start);
+        if key == doc.matched_at {
+            return;
+        }
+        let theme = cx.try_global::<KilatTheme>().map(|theme| theme.0.clone());
+        let decorations: Vec<Decoration> = match (pair, theme) {
+            (Some((open, close)), Some(theme)) => {
+                let background = Some(hsla(theme.colors.selection));
+                [open, close]
+                    .into_iter()
+                    .map(|range| Decoration {
+                        range,
+                        color: None,
+                        background,
+                        underline: None,
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let backend = doc.backend.clone();
+        self.documents[ix].matched_at = key;
+        backend.set_decorations(DecorationLayer::BracketMatch, &decorations, cx);
+    }
+
+    /// Tema berganti: warnai ulang kurung semua dokumen.
+    pub fn refresh_theme(&mut self, cx: &mut Context<Self>) {
+        for ix in 0..self.documents.len() {
+            self.documents[ix].matched_at = None;
+            self.apply_bracket_colors(ix, cx);
+            let id = self.documents[ix].id;
+            self.update_bracket_match(id, cx);
+        }
+        cx.notify();
     }
 
     /// Tulis draft dokumen `id` di background.
@@ -687,6 +826,33 @@ impl Render for EditorPane {
                     .into_any_element(),
             })
     }
+}
+
+/// Dekorasi warna kurung: `bracket_color(depth)` per pasangan; kurung tanpa
+/// pasangan memakai warna error + underline.
+pub fn bracket_decorations(brackets: &Brackets, theme: &kilat_theme::Theme) -> Vec<Decoration> {
+    let mut decorations = Vec::with_capacity(brackets.pairs.len() * 2 + brackets.unmatched.len());
+    for pair in &brackets.pairs {
+        let color = Some(hsla(theme.bracket_color(pair.depth)));
+        for range in [&pair.open, &pair.close] {
+            decorations.push(Decoration {
+                range: range.clone(),
+                color,
+                background: None,
+                underline: None,
+            });
+        }
+    }
+    let error = hsla(theme.unmatched_bracket);
+    for range in &brackets.unmatched {
+        decorations.push(Decoration {
+            range: range.clone(),
+            color: Some(error),
+            background: None,
+            underline: Some(error),
+        });
+    }
+    decorations
 }
 
 impl EditorPane {
@@ -1017,5 +1183,53 @@ mod tests {
             let text = state.read_with(vcx, |s, _| s.text().to_string());
             assert_eq!(&text, expected, "redo ke langkah {step}");
         }
+    }
+
+    /// AC T9: 3 warna bergilir per kedalaman; kurung tanpa pasangan merah +
+    /// underline; dihitung otomatis setelah file dibuka.
+    #[gpui_kit::test]
+    fn brackets_are_colored_by_depth(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let theme = kilat_theme::Theme::builtin("kilat-dark").unwrap();
+        cx.update(|cx| crate::theme::apply(&theme, cx));
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("b.rs");
+        fs::write(
+            &file,
+            "fn a() { let x = [(1)]; let s = \"(\"; }\nfn b( {}\n",
+        )
+        .unwrap();
+        let (pane, vcx) = cx.add_window_view(|_, _| EditorPane::new(test_config(None)));
+        let path = file.clone();
+        pane.update_in(vcx, |pane, window, cx| pane.open(path, true, window, cx));
+        vcx.run_until_parked();
+
+        let brackets = pane.read_with(vcx, |pane, _| {
+            pane.active_document()
+                .unwrap()
+                .brackets
+                .clone()
+                .expect("kurung dihitung")
+        });
+        let decorations = super::bracket_decorations(&brackets, &theme);
+        let source = fs::read_to_string(&file).unwrap();
+        let color_at = |needle: &str| {
+            let start = source.find(needle).unwrap();
+            decorations
+                .iter()
+                .find(|d| d.range.start == start)
+                .map(|d| (d.color, d.underline.is_some()))
+        };
+        let depth = |n| Some((Some(crate::theme::hsla(theme.bracket_color(n))), false));
+        assert_eq!(color_at("{ let"), depth(0));
+        assert_eq!(color_at("[(1"), depth(1));
+        assert_eq!(color_at("(1)"), depth(2));
+        // Kurung di dalam string tidak diwarnai.
+        assert_eq!(color_at("(\";"), None);
+        // `fn b( {}`: kurung buka tanpa pasangan → merah + underline.
+        let error = Some((Some(crate::theme::hsla(theme.unmatched_bracket)), true));
+        assert_eq!(color_at("( {}"), error);
+        assert_ne!(depth(0), depth(1));
+        assert_eq!(depth(0), depth(3), "3 warna bergilir");
     }
 }
