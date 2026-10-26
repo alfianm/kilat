@@ -1,0 +1,67 @@
+//! Pasang keybinding dari `keymap.toml` ke aksi GPUI.
+
+use gpui_kit::*;
+use kilat_config::Keymap;
+
+use crate::{Quit, ToggleSidebar};
+
+/// Aksi GPUI untuk nama aksi di keymap. `None` untuk aksi yang belum
+/// diimplementasi (tombolnya dibiarkan tidak terikat).
+pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
+    let action: Box<dyn Action> = match name {
+        "quit" => Box::new(Quit),
+        "toggle_sidebar" => Box::new(ToggleSidebar),
+        _ => return None,
+    };
+    Some(action)
+}
+
+/// Daftarkan semua binding aktif. Keystroke yang tidak valid dilaporkan ke
+/// log dan dilewati.
+pub fn bind(keymap: &Keymap, cx: &mut App) {
+    let mut bindings = Vec::new();
+    for binding in keymap.bindings() {
+        let Some(keystroke) = binding.keystroke.as_deref() else {
+            continue;
+        };
+        let Some(action) = action_for(&binding.action) else {
+            continue;
+        };
+        match KeyBinding::load(keystroke, action, None, false, None, cx) {
+            Ok(key_binding) => bindings.push(key_binding),
+            Err(err) => tracing::warn!(
+                action = binding.action,
+                "keystroke `{keystroke}` tidak valid: {err}"
+            ),
+        }
+    }
+    tracing::debug!(count = bindings.len(), "keybinding dipasang");
+    cx.bind_keys(bindings);
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::Keystroke;
+    use kilat_config::keymap::DEFAULT_BINDINGS;
+
+    use super::action_for;
+
+    #[test]
+    fn default_keystrokes_parse() {
+        for (action, keys) in DEFAULT_BINDINGS {
+            for key in keys.split_whitespace() {
+                assert!(
+                    Keystroke::parse(key).is_ok(),
+                    "keystroke default `{key}` untuk {action} tidak valid"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn implemented_actions_resolve() {
+        assert!(action_for("quit").is_some());
+        assert!(action_for("toggle_sidebar").is_some());
+        assert!(action_for("terbang").is_none());
+    }
+}

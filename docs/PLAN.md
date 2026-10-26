@@ -57,7 +57,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: RAM idle (Activity Monitor, Real Memory) dan ukuran binary dicatat di `docs/BASELINE.md`
   - AC: CI GitHub Actions `macos-14` hijau: fmt, clippy `-D warnings`, test, release build
   - Depends on: -
-- [ ] **T2. `kilat-config`: loader `settings.toml` + `keymap.toml` dengan default dan `schema_version`**
+- [x] **T2. `kilat-config`: loader `settings.toml` + `keymap.toml` dengan default dan `schema_version`**
+  - Selesai: loader generik (tidak ada → dibuat atomik dari template; rusak/skema lebih baru → `LoadStatus::Invalid` + log error, default dipakai, file user tidak disentuh); validasi/clamp nilai; keymap = override per nama aksi di atas tabel PRD Lampiran A; 16 unit test + test keystroke default ter-parse GPUI; app memuat config saat start dan menerapkan font editor
   - AC: file tidak ada → dibuat dari default; file rusak → error jelas di log, app tetap jalan dengan default
   - AC: unit test untuk 3 kasus (tidak ada, valid, rusak)
   - Depends on: T1
@@ -138,6 +139,11 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T1): wrapper `rtk` di mesin ini meringkas output cargo dan bisa melaporkan exit 0 walau build gagal; verifikasi lokal memakai `script/verify.sh` (cek exit code asli tiap langkah).
 - 2026-10-27 (T1): `clippy::unwrap_used`/`expect_used` = deny di workspace (diizinkan di test lewat `clippy.toml`). `use gpui_kit::*` membawa macro `test` GPUI, jadi modul test di `kilat-app` memakai import eksplisit.
 - 2026-10-27 (G1): baseline T1 RSS idle 86,3 MB (≤ 90 MB) → target 150 MB dipertahankan.
+- 2026-10-27 (T2): format `keymap.toml` = tabel `[bindings]` `nama_aksi = "keystroke"` (string kosong menonaktifkan); template berisi semua default sebagai komentar. Aksi yang belum diimplementasi tidak dipasang sampai task-nya. Option+klik (tambah kursor) adalah gesture mouse, tidak ada di keymap.
+- 2026-10-27 (T2): sub-tabel `settings.toml` memakai `deny_unknown_fields` (salah ketik nama field = file dianggap rusak, dilaporkan di log) supaya typo tidak diam-diam diabaikan; nilai di luar rentang di-clamp dengan peringatan.
+- 2026-10-27 (T2): `schema_version` lebih baru dari yang didukung = file dianggap tidak valid (default dipakai, file tidak diubah); hook `migrate()` disiapkan untuk versi berikutnya.
+- 2026-10-27 (T2): ketersediaan font dicek di background lewat `all_font_names()`; JetBrains Mono tidak terpasang di mesin ini sehingga fallback Menlo aktif. `tempfile` dipakai hanya sebagai dev-dependency.
+- 2026-10-27 (T2): utilitas `kilat_config::fsutil::atomic_write` (temp di folder yang sama + `sync_all` + `rename`, permission lama dipertahankan) dipakai bersama untuk config dan nanti save file (T7).
 
 ## Perubahan
 

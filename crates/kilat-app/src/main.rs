@@ -1,5 +1,7 @@
 //! Kilat: code editor ringan berbasis GPUI untuk macOS.
 
+mod fonts;
+mod keymap;
 mod logging;
 mod root;
 
@@ -8,6 +10,7 @@ use std::{path::PathBuf, time::Instant};
 use anyhow::Result;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
+use kilat_config::{ConfigDir, Keymap, Settings};
 
 actions!(kilat, [Quit, ToggleSidebar]);
 
@@ -23,13 +26,15 @@ fn main() -> Result<()> {
     );
 
     tracing::debug!(ms = started.elapsed().as_millis(), "logging siap");
+    let config = load_config();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             tracing::debug!(ms = started.elapsed().as_millis(), "platform siap");
             gpui_kit::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
-            bind_global_keys(cx);
+            bind_global_keys(&config.keymap, cx);
+            fonts::apply_editor_font(&config.settings.editor, cx);
             tracing::debug!(ms = started.elapsed().as_millis(), "gpui_kit::init selesai");
 
             if let Err(err) = root::open_main_window(workspace_root, started, cx) {
@@ -59,12 +64,36 @@ fn workspace_root_from_args(args: impl Iterator<Item = std::ffi::OsString>) -> O
         })
 }
 
-fn bind_global_keys(cx: &mut App) {
+/// Settings dan keymap yang sudah dimuat (default kalau file rusak).
+pub struct Config {
+    pub settings: Settings,
+    pub keymap: Keymap,
+}
+
+/// Muat `settings.toml` dan `keymap.toml`. Tidak pernah gagal: masalah apa pun
+/// dicatat di log oleh `kilat-config` dan app jalan dengan default.
+fn load_config() -> Config {
+    let dir = match ConfigDir::from_env() {
+        Ok(dir) => dir,
+        Err(err) => {
+            tracing::error!("folder config tidak tersedia: {err}; memakai default");
+            return Config {
+                settings: Settings::default(),
+                keymap: Keymap::default(),
+            };
+        }
+    };
+    let settings = Settings::load(&dir);
+    let keymap = Keymap::load(&dir);
+    Config {
+        settings: settings.value,
+        keymap: keymap.value,
+    }
+}
+
+fn bind_global_keys(keymap: &Keymap, cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
-    cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-b", ToggleSidebar, None),
-    ]);
+    keymap::bind(keymap, cx);
     cx.set_menus([Menu::new("Kilat").items([MenuItem::action("Quit Kilat", Quit)])]);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {

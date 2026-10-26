@@ -3394,6 +3394,7 @@ dependencies = [
  "anyhow",
  "directories",
  "gpui-kit",
+ "kilat-config",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

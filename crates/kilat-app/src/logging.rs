@@ -13,6 +13,9 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{EnvFilter, fmt};
 
 pub const LOG_FILE_NAME: &str = "kilat.log";
+/// Level default. Peringatan "duplicate font" dari text system macOS GPUI
+/// muncul di setiap start dan tidak bisa ditindaklanjuti, jadi diredam.
+const DEFAULT_FILTER: &str = "info,gpui_apple::text_system=error";
 /// Log lebih besar dari ini dipindah ke `kilat.log.old` saat startup.
 const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -34,7 +37,8 @@ pub fn init() -> Result<WorkerGuard> {
 
     let appender = tracing_appender::rolling::never(&dir, LOG_FILE_NAME);
     let (writer, guard) = tracing_appender::non_blocking(appender);
-    let filter = EnvFilter::try_from_env("KILAT_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter =
+        EnvFilter::try_from_env("KILAT_LOG").unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
 
     fmt()
         .with_env_filter(filter)
