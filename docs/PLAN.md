@@ -131,7 +131,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: hasil pertama tampil < 100 ms di project 50.000 file; hormati `.gitignore`
   - AC: klik hasil membuka file di baris dan kolom tepat
   - Depends on: T6, T12
-- [ ] **T14. Multi-cursor sederhana + aksi edit (Cmd+D, comment toggle, duplicate/move line, auto-indent)**
+- [x] **T14. Multi-cursor sederhana + aksi edit (Cmd+D, comment toggle, duplicate/move line, auto-indent)**
+  - Selesai: operasi baris murni di `kilat_editor::ops` (toggle komentar baris/blok sesuai bahasa, duplikat, pindah baris, kata di kursor, kemunculan berikut) diterapkan sebagai satu langkah undo; Cmd+D (pilih kata → tambah kursor di kemunculan berikut), Cmd+/, Cmd+Shift+D, Option+↑/↓, Option+Z diikat di konteks editor kode (`Input && mode == editor`). Option+klik (tambah kursor), Esc (kembali ke satu kursor), dan auto-indent memakai perilaku bawaan `EditorState`. Test gpui per aksi lewat keystroke sungguhan
   - AC: setiap aksi punya gpui::test; Esc kembali ke satu kursor
   - Depends on: T7
 - [ ] **T15. Packaging `.app`, profiling pass, dan verifikasi semua metrik PRD**
@@ -196,6 +197,7 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T12): memakai `nucleo-matcher` 0.3.1 (inti crate `nucleo`) langsung, bukan `nucleo` 0.5, karena `nucleo` membawa thread pool sendiri; pencarian dijalankan di background executor GPUI per ketikan. File yang di-ignore tidak masuk index quick open (seperti `search.exclude` VS Code), walau tetap terlihat redup di sidebar.
 - 2026-10-27 (T13): hasil find in project dialirkan lewat buffer bersama yang dikuras UI tiap 16 ms selama pencarian (bukan channel yang membangunkan task dari thread walker): update UI ter-batch dan deterministik di scheduler test GPUI. Untuk alasan yang sama watcher file bisa dimatikan lewat `MainWindowInit::watch_files` di test (aktif di app).
 - 2026-10-27 (T13): panel find in project menggantikan isi sidebar (tab EXPLORER/CARI) seperti VS Code; satu baris hasil per baris file (semua kecocokan di baris itu di-highlight), klik menuju kecocokan pertama.
+- 2026-10-27 (T14): `EditorState` tidak mengekspos daftar seleksi, jadi Cmd+D melacak seleksi yang ditambahkannya sendiri per dokumen (reset kalau seleksi aktif bukan salah satunya). Operasi baris (komentar/duplikat/pindah) bekerja pada seleksi aktif saja (multi-cursor sederhana sesuai PRD). Toggle komentar di bahasa tanpa komentar baris (HTML/CSS/Vue/Markdown/Blade) membungkus per baris dengan komentar blok.
 
 ## Perubahan
 

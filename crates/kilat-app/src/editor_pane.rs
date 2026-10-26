@@ -19,6 +19,8 @@ use kilat_editor::{
 use kilat_syntax::Brackets;
 
 use crate::{
+    DuplicateLine, MoveLineDown, MoveLineUp, SelectNextOccurrence, ToggleLineComment,
+    ToggleSoftWrap,
     find_bar::{FindBar, FindBarEvent},
     theme::{KilatTheme, hsla},
 };
@@ -56,6 +58,10 @@ pub struct Document {
     /// Kurung yang sedang di-highlight karena kursor, untuk menghindari
     /// update dekorasi yang tidak perlu.
     matched_at: Option<usize>,
+    /// Seleksi yang ditambahkan Cmd+D berturut-turut (backend tidak
+    /// mengekspos daftar seleksi).
+    occurrences: Vec<std::ops::Range<usize>>,
+    soft_wrap: bool,
     _change: Subscription,
     _state: Subscription,
 }
@@ -172,6 +178,11 @@ impl EditorPane {
     #[cfg(test)]
     pub fn find_visible(&self) -> bool {
         self.find_visible
+    }
+
+    #[cfg(test)]
+    pub fn active_soft_wrap(&self) -> Option<bool> {
+        self.active_document().map(|doc| doc.soft_wrap)
     }
 
     pub fn active_document(&self) -> Option<&Document> {
@@ -318,6 +329,8 @@ impl EditorPane {
             brackets: None,
             bracket_task: None,
             matched_at: None,
+            occurrences: Vec::new(),
+            soft_wrap: self.options.soft_wrap,
             _change: change,
             _state: state,
         };
@@ -705,6 +718,112 @@ impl EditorPane {
         .detach();
     }
 
+    /// Cmd+D: seleksi kosong → pilih kata di kursor; selain itu tambah
+    /// kursor di kemunculan berikut teks terpilih.
+    fn select_next_occurrence(
+        &mut self,
+        _: &SelectNextOccurrence,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.active else {
+            return;
+        };
+        let backend = self.documents[ix].backend.clone();
+        let text = backend.text(cx);
+        let selection = backend.selection(cx);
+        if selection.is_empty() {
+            if let Some(word) = kilat_editor::ops::word_at(&text, selection.start) {
+                backend.select_range(word.clone(), window, cx);
+                self.documents[ix].occurrences = vec![word];
+            }
+            return;
+        }
+        let doc = &mut self.documents[ix];
+        if !doc.occurrences.contains(&selection) {
+            doc.occurrences = vec![selection.clone()];
+        }
+        let needle = &text[selection.clone()];
+        if let Some(next) =
+            kilat_editor::ops::next_occurrence(&text, needle, selection.end, &doc.occurrences)
+        {
+            doc.occurrences.push(next.clone());
+            backend.add_selection(next, cx);
+        }
+    }
+
+    fn apply_line_op(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        op: impl FnOnce(
+            &str,
+            std::ops::Range<usize>,
+            &kilat_syntax::Language,
+        ) -> Option<kilat_editor::ops::TextEdit>,
+    ) {
+        let Some(doc) = self.active_document() else {
+            return;
+        };
+        if doc.large {
+            return;
+        }
+        let backend = doc.backend.clone();
+        let text = backend.text(cx);
+        let selection = backend.selection(cx);
+        if let Some(edit) = op(&text, selection, doc.language.language()) {
+            backend.apply_edit(&edit, window, cx);
+        }
+    }
+
+    fn toggle_line_comment(
+        &mut self,
+        _: &ToggleLineComment,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_line_op(window, cx, |text, selection, language| {
+            kilat_editor::ops::toggle_line_comment(
+                text,
+                selection,
+                language.line_comment,
+                language.block_comment,
+            )
+        });
+    }
+
+    fn duplicate_line(&mut self, _: &DuplicateLine, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_line_op(window, cx, |text, selection, _| {
+            Some(kilat_editor::ops::duplicate_lines(text, selection))
+        });
+    }
+
+    fn move_line_up(&mut self, _: &MoveLineUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_line_op(window, cx, |text, selection, _| {
+            kilat_editor::ops::move_lines(text, selection, true)
+        });
+    }
+
+    fn move_line_down(&mut self, _: &MoveLineDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_line_op(window, cx, |text, selection, _| {
+            kilat_editor::ops::move_lines(text, selection, false)
+        });
+    }
+
+    fn toggle_soft_wrap(
+        &mut self,
+        _: &ToggleSoftWrap,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.active else {
+            return;
+        };
+        let doc = &mut self.documents[ix];
+        doc.soft_wrap = !doc.soft_wrap;
+        doc.backend.set_soft_wrap(doc.soft_wrap, window, cx);
+    }
+
     /// Tema berganti: warnai ulang kurung semua dokumen.
     pub fn refresh_theme(&mut self, cx: &mut Context<Self>) {
         for ix in 0..self.documents.len() {
@@ -1037,6 +1156,12 @@ impl Render for EditorPane {
 
         v_flex()
             .id("editor-pane")
+            .on_action(cx.listener(Self::select_next_occurrence))
+            .on_action(cx.listener(Self::toggle_line_comment))
+            .on_action(cx.listener(Self::duplicate_line))
+            .on_action(cx.listener(Self::move_line_up))
+            .on_action(cx.listener(Self::move_line_down))
+            .on_action(cx.listener(Self::toggle_soft_wrap))
             .size_full()
             .bg(theme.background)
             .children(tabs)

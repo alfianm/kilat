@@ -5,6 +5,7 @@
 
 mod backend;
 mod file;
+pub mod ops;
 mod registry;
 
 pub use backend::{

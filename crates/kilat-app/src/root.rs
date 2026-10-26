@@ -1132,4 +1132,158 @@ mod tests {
             }
         );
     }
+
+    /// Window dengan satu file terbuka dan keymap default; kursor di `cursor`.
+    fn editor_window<'a>(
+        cx: &'a mut TestAppContext,
+        name: &str,
+        text: &str,
+    ) -> (
+        gpui_kit::Entity<KilatWindow>,
+        &'a mut gpui_kit::VisualTestContext,
+        kilat_editor::CodeEditorBackend,
+        tempfile::TempDir,
+    ) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::keymap::bind(&Keymap::default(), cx));
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join(name), text).unwrap();
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let file = workspace.root().join(name);
+        let (root, vcx) = open_kilat(
+            cx,
+            MainWindowInit {
+                workspace: Some(workspace),
+                files: vec![file],
+                settings: Settings::default(),
+                drafts: None,
+                config_dir: None,
+                watch_files: false,
+                started: Instant::now(),
+            },
+        );
+        vcx.run_until_parked();
+        let backend = root.read_with(vcx, |root, cx| {
+            root.editor_pane
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .backend
+                .clone()
+        });
+        (root, vcx, backend, tmp)
+    }
+
+    fn text_of(
+        vcx: &mut gpui_kit::VisualTestContext,
+        backend: &kilat_editor::CodeEditorBackend,
+    ) -> String {
+        vcx.update(|_, cx| backend.text(cx))
+    }
+
+    fn place(
+        vcx: &mut gpui_kit::VisualTestContext,
+        backend: &kilat_editor::CodeEditorBackend,
+        range: std::ops::Range<usize>,
+    ) {
+        vcx.update(|window, cx| backend.select_range(range, window, cx));
+    }
+
+    /// AC T14: Cmd+D memilih kata lalu menambah kursor di kemunculan berikut;
+    /// mengetik mengganti semua seleksi.
+    #[gpui_kit::test]
+    fn cmd_d_adds_next_occurrence(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "foo bar foo baz foo");
+        place(vcx, &backend, 1..1);
+        vcx.simulate_keystrokes("cmd-d");
+        assert_eq!(vcx.update(|_, cx| backend.selection(cx)), 0..3);
+        vcx.simulate_keystrokes("cmd-d");
+        vcx.simulate_input("x");
+        assert_eq!(text_of(vcx, &backend), "x bar x baz foo");
+    }
+
+    /// AC T14: Esc kembali ke satu kursor.
+    #[gpui_kit::test]
+    fn escape_returns_to_single_cursor(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "foo foo foo");
+        place(vcx, &backend, 0..0);
+        vcx.simulate_keystrokes("cmd-d cmd-d cmd-d");
+        vcx.simulate_keystrokes("escape");
+        vcx.simulate_input("y");
+        let text = text_of(vcx, &backend);
+        assert_eq!(text.matches('y').count(), 1, "{text}");
+        assert_eq!(text.matches("foo").count(), 2, "{text}");
+    }
+
+    /// AC T14: Cmd+/ toggle komentar sesuai bahasa.
+    #[gpui_kit::test]
+    fn cmd_slash_toggles_comment(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) =
+            editor_window(cx, "a.rs", "fn a() {\n    let x = 1;\n}\n");
+        place(vcx, &backend, 14..14);
+        vcx.simulate_keystrokes("cmd-/");
+        assert_eq!(text_of(vcx, &backend), "fn a() {\n    // let x = 1;\n}\n");
+        vcx.simulate_keystrokes("cmd-/");
+        assert_eq!(text_of(vcx, &backend), "fn a() {\n    let x = 1;\n}\n");
+    }
+
+    #[gpui_kit::test]
+    fn cmd_slash_uses_block_comment_for_html(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.html", "<p>x</p>\n");
+        place(vcx, &backend, 2..2);
+        vcx.simulate_keystrokes("cmd-/");
+        assert_eq!(text_of(vcx, &backend), "<!-- <p>x</p> -->\n");
+    }
+
+    /// AC T14: Cmd+Shift+D duplikat baris.
+    #[gpui_kit::test]
+    fn cmd_shift_d_duplicates_line(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "satu\ndua\n");
+        place(vcx, &backend, 6..6);
+        vcx.simulate_keystrokes("cmd-shift-d");
+        assert_eq!(text_of(vcx, &backend), "satu\ndua\ndua\n");
+        assert_eq!(vcx.update(|_, cx| backend.selection(cx)), 10..10);
+    }
+
+    /// AC T14: Option+↑/↓ memindah baris.
+    #[gpui_kit::test]
+    fn alt_up_down_moves_lines(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "1\n2\n3");
+        place(vcx, &backend, 2..2);
+        vcx.simulate_keystrokes("alt-down");
+        assert_eq!(text_of(vcx, &backend), "1\n3\n2");
+        vcx.simulate_keystrokes("alt-up alt-up");
+        assert_eq!(text_of(vcx, &backend), "2\n1\n3");
+        // Undo mengembalikan satu langkah.
+        vcx.simulate_keystrokes("cmd-z");
+        assert_eq!(text_of(vcx, &backend), "1\n2\n3");
+    }
+
+    /// AC T14: auto-indent mengikuti baris sebelumnya dan membuka blok.
+    #[gpui_kit::test]
+    fn enter_auto_indents(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.rs", "fn a() {\n    let x = 1;\n");
+        place(vcx, &backend, 8..8);
+        vcx.simulate_keystrokes("enter");
+        let text = text_of(vcx, &backend);
+        assert!(text.starts_with("fn a() {\n    "), "{text:?}");
+        let end = text.find("let x").unwrap() + "let x = 1;".len();
+        place(vcx, &backend, end..end);
+        vcx.simulate_keystrokes("enter");
+        vcx.simulate_input("y");
+        let text = text_of(vcx, &backend);
+        assert!(text.contains("let x = 1;\n    y"), "{text:?}");
+    }
+
+    /// Option+Z toggle soft wrap per buffer.
+    #[gpui_kit::test]
+    fn alt_z_toggles_soft_wrap(cx: &mut TestAppContext) {
+        let (root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "x");
+        let wrap = |vcx: &mut gpui_kit::VisualTestContext| {
+            root.read_with(vcx, |root, cx| root.editor_pane.read(cx).active_soft_wrap())
+        };
+        assert_eq!(wrap(vcx), Some(false));
+        vcx.simulate_keystrokes("alt-z");
+        assert_eq!(wrap(vcx), Some(true));
+    }
 }

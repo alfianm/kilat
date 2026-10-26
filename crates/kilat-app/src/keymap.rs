@@ -7,8 +7,9 @@ use gpui_kit::*;
 use kilat_config::Keymap;
 
 use crate::{
-    CloseTab, Find, FindInProject, FindReplace, NewFile, NextTab, PreviousTab, QuickOpenFile, Quit,
-    ReopenClosedTab, Save, SaveAll, ToggleSidebar,
+    CloseTab, DuplicateLine, Find, FindInProject, FindReplace, MoveLineDown, MoveLineUp, NewFile,
+    NextTab, PreviousTab, QuickOpenFile, Quit, ReopenClosedTab, Save, SaveAll,
+    SelectNextOccurrence, ToggleLineComment, ToggleSidebar, ToggleSoftWrap,
 };
 
 /// Aksi GPUI untuk nama aksi di keymap. `None` untuk aksi yang belum
@@ -26,6 +27,12 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
         "find" => Box::new(Find),
         "replace" => Box::new(FindReplace),
         "find_in_project" => Box::new(FindInProject),
+        "select_next_occurrence" => Box::new(SelectNextOccurrence),
+        "toggle_line_comment" => Box::new(ToggleLineComment),
+        "duplicate_line" => Box::new(DuplicateLine),
+        "move_line_up" => Box::new(MoveLineUp),
+        "move_line_down" => Box::new(MoveLineDown),
+        "toggle_soft_wrap" => Box::new(ToggleSoftWrap),
         "save" => Box::new(Save),
         "save_all" => Box::new(SaveAll),
         "undo" => Box::new(Undo),
@@ -41,6 +48,18 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
 /// belakangan menang pada kedalaman konteks yang sama).
 const INPUT_OVERRIDES: &[&str] = &["find", "replace", "find_in_project"];
 
+/// Aksi edit yang hanya berlaku saat editor kode fokus (bukan saat mengetik
+/// di find bar atau quick open).
+const EDITOR_ACTIONS: &[&str] = &[
+    "select_next_occurrence",
+    "toggle_line_comment",
+    "duplicate_line",
+    "move_line_up",
+    "move_line_down",
+    "toggle_soft_wrap",
+];
+const EDITOR_CONTEXT: &str = "Input && mode == editor";
+
 /// Daftarkan semua binding aktif. Keystroke yang tidak valid dilaporkan ke
 /// log dan dilewati.
 pub fn bind(keymap: &Keymap, cx: &mut App) {
@@ -52,8 +71,11 @@ pub fn bind(keymap: &Keymap, cx: &mut App) {
         let Some(action) = action_for(&binding.action) else {
             continue;
         };
-        let contexts: &[Option<&str>] = if INPUT_OVERRIDES.contains(&binding.action.as_str()) {
+        let action_name = binding.action.as_str();
+        let contexts: &[Option<&str>] = if INPUT_OVERRIDES.contains(&action_name) {
             &[None, Some("Input")]
+        } else if EDITOR_ACTIONS.contains(&action_name) {
+            &[Some(EDITOR_CONTEXT)]
         } else {
             &[None]
         };
@@ -113,6 +135,12 @@ mod tests {
             "find",
             "replace",
             "find_in_project",
+            "select_next_occurrence",
+            "toggle_line_comment",
+            "duplicate_line",
+            "move_line_up",
+            "move_line_down",
+            "toggle_soft_wrap",
             "save",
             "save_all",
             "undo",

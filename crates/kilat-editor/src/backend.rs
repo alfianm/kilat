@@ -110,6 +110,14 @@ pub trait EditorBackend: 'static {
     fn replace_range(&self, range: Range<usize>, text: &str, window: &mut Window, cx: &mut App);
     /// Ganti seluruh isi sebagai satu langkah undo (beda dengan `set_text`).
     fn replace_all_text(&self, text: &str, window: &mut Window, cx: &mut App);
+    /// Tambah seleksi/kursor baru (multi-cursor) tanpa membuang yang lama;
+    /// seleksi baru menjadi seleksi aktif.
+    fn add_selection(&self, range: Range<usize>, cx: &mut App);
+    /// Terapkan hasil operasi baris sebagai satu langkah undo.
+    fn apply_edit(&self, edit: &crate::ops::TextEdit, window: &mut Window, cx: &mut App) {
+        self.replace_range(edit.range.clone(), &edit.text, window, cx);
+        self.select_range(edit.selection.clone(), window, cx);
+    }
 }
 
 /// Backend v1: `EditorState` + `Editor` dari gpui-component.
@@ -283,5 +291,10 @@ impl EditorBackend for CodeEditorBackend {
         let text = SharedString::from(text.to_string());
         self.state
             .update(cx, |state, cx| state.replace_all(text, window, cx));
+    }
+
+    fn add_selection(&self, range: Range<usize>, cx: &mut App) {
+        self.state
+            .update(cx, |state, cx| state.add_selection(range, cx));
     }
 }

@@ -37,6 +37,12 @@ actions!(
         FindReplace,
         QuickOpenFile,
         FindInProject,
+        SelectNextOccurrence,
+        ToggleLineComment,
+        DuplicateLine,
+        MoveLineUp,
+        MoveLineDown,
+        ToggleSoftWrap,
         NextTab,
         PreviousTab
     ]
