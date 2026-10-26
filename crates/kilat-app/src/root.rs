@@ -2,7 +2,7 @@
 
 use std::{
     path::PathBuf,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::Result;
@@ -10,13 +10,13 @@ use gpui_kit::component::{
     ActiveTheme as _, h_resizable, resizable_panel, status_bar::StatusBar, v_flex,
 };
 use gpui_kit::*;
-use kilat_config::Settings;
+use kilat_config::{DraftStore, Settings};
 use kilat_editor::EditorOptions;
 use kilat_workspace::Workspace;
 
 use crate::{
-    CloseTab, NextTab, PreviousTab, ReopenClosedTab, ToggleSidebar,
-    editor_pane::{EditorPane, EditorPaneEvent, display_path},
+    CloseTab, NextTab, PreviousTab, ReopenClosedTab, Save, SaveAll, ToggleSidebar,
+    editor_pane::{EditorPane, EditorPaneEvent, PaneConfig, display_path},
     file_tree::{FileTreeEvent, FileTreeView},
 };
 
@@ -28,6 +28,7 @@ pub struct MainWindowInit {
     /// File dari command line, dibuka sebagai tab.
     pub files: Vec<PathBuf>,
     pub settings: Settings,
+    pub drafts: Option<DraftStore>,
     pub started: Instant,
 }
 
@@ -84,11 +85,21 @@ impl KilatWindow {
 
         let file_tree = cx.new(|cx| FileTreeView::new(init.workspace.clone(), cx));
         let editor_pane = cx.new(|_| {
-            EditorPane::new(
-                editor_options(&init.settings),
-                init.settings.files.max_highlight_bytes,
-            )
+            EditorPane::new(PaneConfig {
+                options: editor_options(&init.settings),
+                max_highlight_bytes: init.settings.files.max_highlight_bytes,
+                drafts: init.drafts.clone(),
+                draft_delay: Duration::from_secs(init.settings.files.autosave_draft_secs),
+            })
         });
+        // Hot exit: perubahan yang belum disimpan ditulis sebagai draft saat
+        // keluar, lalu dipulihkan saat file dibuka lagi.
+        let pane_for_quit = editor_pane.clone();
+        cx.on_app_quit(move |_, cx| {
+            pane_for_quit.read(cx).flush_drafts(cx);
+            async {}
+        })
+        .detach();
         let subscriptions = vec![
             cx.subscribe_in(&file_tree, window, Self::on_file_tree_event),
             cx.subscribe_in(&editor_pane, window, Self::on_editor_pane_event),
@@ -167,6 +178,16 @@ impl KilatWindow {
             .update(cx, |pane, cx| pane.reopen_closed(window, cx));
     }
 
+    fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_pane
+            .update(cx, |pane, cx| pane.save_active(window, cx));
+    }
+
+    fn save_all(&mut self, _: &SaveAll, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_pane
+            .update(cx, |pane, cx| pane.save_all(window, cx));
+    }
+
     fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
         self.editor_pane
             .update(cx, |pane, cx| pane.activate_relative(1, window, cx));
@@ -227,6 +248,8 @@ impl Render for KilatWindow {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::reopen_closed_tab))
+            .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(Self::save_all))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
             .size_full()
@@ -290,6 +313,7 @@ mod tests {
                     workspace: Some(workspace),
                     files: vec![file.clone()],
                     settings: Settings::default(),
+                    drafts: None,
                     started: Instant::now(),
                 },
                 window,
@@ -314,5 +338,66 @@ mod tests {
         cx.simulate_keystrokes("cmd-shift-t");
         cx.run_until_parked();
         assert_eq!(open_count(cx), Some(file));
+    }
+
+    /// AC T7: Cmd+S menyimpan; menutup tab dirty meminta konfirmasi.
+    #[gpui_kit::test]
+    fn cmd_s_saves_and_dirty_close_prompts(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::keymap::bind(&Keymap::default(), cx));
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a.txt"), "isi\n").unwrap();
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let file = workspace.root().join("a.txt");
+
+        let (root, vcx) = cx.add_window_view(|window, cx| {
+            KilatWindow::new(
+                MainWindowInit {
+                    workspace: Some(workspace),
+                    files: vec![file.clone()],
+                    settings: Settings::default(),
+                    drafts: None,
+                    started: Instant::now(),
+                },
+                window,
+                cx,
+            )
+        });
+        vcx.run_until_parked();
+        let dirty = |vcx: &mut gpui_kit::VisualTestContext| {
+            root.read_with(vcx, |root, cx| {
+                root.editor_pane
+                    .read(cx)
+                    .active_document()
+                    .map(|doc| doc.dirty)
+            })
+        };
+
+        vcx.simulate_input("baru ");
+        vcx.run_until_parked();
+        assert_eq!(dirty(vcx), Some(true));
+        vcx.simulate_keystrokes("cmd-s");
+        vcx.run_until_parked();
+        assert_eq!(dirty(vcx), Some(false));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "baru isi\n");
+
+        vcx.simulate_input("lagi ");
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("cmd-w");
+        vcx.run_until_parked();
+        assert!(
+            vcx.has_pending_prompt(),
+            "tab dirty harus meminta konfirmasi"
+        );
+        vcx.simulate_prompt_answer("Batal");
+        vcx.run_until_parked();
+        assert_eq!(dirty(vcx), Some(true), "Batal: tab tetap terbuka");
+
+        vcx.simulate_keystrokes("cmd-w");
+        vcx.run_until_parked();
+        vcx.simulate_prompt_answer("Jangan Simpan");
+        vcx.run_until_parked();
+        assert_eq!(dirty(vcx), None, "tab ditutup tanpa menyimpan");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "baru isi\n");
     }
 }

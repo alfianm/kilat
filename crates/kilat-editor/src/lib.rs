@@ -8,7 +8,9 @@ mod file;
 mod registry;
 
 pub use backend::{CodeEditorBackend, CursorPosition, EditorBackend, EditorOptions};
-pub use file::{HARD_LIMIT_BYTES, LoadError, LoadedFile, load_file};
+pub use file::{
+    HARD_LIMIT_BYTES, LoadError, LoadedFile, SaveError, disk_mtime, load_file, save_file,
+};
 pub use registry::register_languages;
 
 #[cfg(test)]

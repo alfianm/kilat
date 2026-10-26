@@ -5,12 +5,14 @@
 //! tidak ada dibuat dari default, file rusak dilaporkan lewat [`LoadStatus`] dan
 //! log, lalu app jalan dengan default.
 
+pub mod drafts;
 pub mod fsutil;
 pub mod keymap;
 mod load;
 pub mod paths;
 pub mod settings;
 
+pub use drafts::DraftStore;
 pub use keymap::{Binding, Keymap};
 pub use load::{ConfigError, LoadStatus, Loaded};
 pub use paths::ConfigDir;

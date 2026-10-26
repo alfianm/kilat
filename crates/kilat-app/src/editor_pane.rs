@@ -2,13 +2,16 @@
 
 use std::{
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant, SystemTime},
 };
 
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use kilat_editor::{CodeEditorBackend, EditorBackend, EditorOptions, LoadedFile, load_file};
+use kilat_config::DraftStore;
+use kilat_editor::{
+    CodeEditorBackend, EditorBackend, EditorOptions, LoadedFile, SaveError, load_file, save_file,
+};
 use kilat_syntax::LanguageId;
 
 /// Satu file yang terbuka.
@@ -22,6 +25,15 @@ pub struct Document {
     pub preview: bool,
     /// Ada perubahan yang belum disimpan.
     pub dirty: bool,
+    /// mtime file di disk saat dibuka/disimpan terakhir (deteksi konflik).
+    pub disk_mtime: Option<SystemTime>,
+    /// Naik setiap kali isi berubah; save hanya membersihkan `dirty` kalau
+    /// tidak ada perubahan baru selama file ditulis.
+    version: u64,
+    /// Isi dipulihkan dari draft sesi sebelumnya.
+    pub restored_draft: bool,
+    draft_task: Option<Task<()>>,
+    _change: Subscription,
 }
 
 impl Document {
@@ -46,6 +58,15 @@ pub enum EditorPaneEvent {
     ActiveChanged(Option<PathBuf>),
 }
 
+/// Konfigurasi pane dari `settings.toml`.
+pub struct PaneConfig {
+    pub options: EditorOptions,
+    pub max_highlight_bytes: u64,
+    /// `None` kalau folder config tidak tersedia (draft dinonaktifkan).
+    pub drafts: Option<DraftStore>,
+    pub draft_delay: Duration,
+}
+
 pub struct EditorPane {
     documents: Vec<Document>,
     active: Option<usize>,
@@ -53,12 +74,24 @@ pub struct EditorPane {
     closed: Vec<PathBuf>,
     options: EditorOptions,
     max_highlight_bytes: u64,
+    drafts: Option<DraftStore>,
+    draft_delay: Duration,
     /// Pesan error terakhir (file tidak bisa dibuka), tampil di atas editor.
     error: Option<SharedString>,
     scroll_bench: Option<ScrollBench>,
 }
 
 impl EventEmitter<EditorPaneEvent> for EditorPane {}
+
+/// Lanjutan setelah save berhasil.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveThen {
+    Nothing,
+    /// Tutup tab (dari prompt "Simpan" saat menutup tab dirty).
+    Close,
+    /// Simpan ulang tanpa cek konflik mtime (user memilih "Timpa").
+    Overwrite,
+}
 
 /// Benchmark scroll otomatis (`KILAT_SCROLL_BENCH=1`): gulir dokumen aktif
 /// sampai akhir, `KILAT_SCROLL_BENCH_STEP` baris (default 40 ≈ satu layar)
@@ -73,13 +106,15 @@ struct ScrollBench {
 }
 
 impl EditorPane {
-    pub fn new(options: EditorOptions, max_highlight_bytes: u64) -> Self {
+    pub fn new(config: PaneConfig) -> Self {
         Self {
             documents: Vec::new(),
             active: None,
             closed: Vec::new(),
-            options,
-            max_highlight_bytes,
+            options: config.options,
+            max_highlight_bytes: config.max_highlight_bytes,
+            drafts: config.drafts,
+            draft_delay: config.draft_delay,
             error: None,
             scroll_bench: None,
         }
@@ -108,14 +143,21 @@ impl EditorPane {
         }
         let requested = Instant::now();
         let max_bytes = self.max_highlight_bytes;
+        let drafts = self.drafts.clone();
         let task_path = path.clone();
-        let load = cx
-            .background_executor()
-            .spawn(async move { load_file(&task_path, max_bytes) });
+        let load = cx.background_executor().spawn(async move {
+            let file = load_file(&task_path, max_bytes)?;
+            let draft = drafts
+                .and_then(|drafts| drafts.load(&task_path))
+                .filter(|draft| *draft != file.text && !file.large);
+            Ok::<_, kilat_editor::LoadError>((file, draft))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = load.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(file) => this.insert_loaded(file, permanent, requested, window, cx),
+                Ok((file, draft)) => {
+                    this.insert_loaded(file, draft, permanent, requested, window, cx)
+                }
                 Err(err) => {
                     tracing::warn!("{err}");
                     this.error = Some(err.to_string().into());
@@ -133,6 +175,7 @@ impl EditorPane {
     fn insert_loaded(
         &mut self,
         file: LoadedFile,
+        draft: Option<String>,
         permanent: bool,
         requested: Instant,
         window: &mut Window,
@@ -150,9 +193,26 @@ impl EditorPane {
             .is_some()
             .then(|| file.text.lines().count());
         let backend = CodeEditorBackend::new(&self.options, window, cx);
-        backend.set_text(&file.text, file.language, window, cx);
-        // T5: mode read-only. Editing diaktifkan di T7.
-        backend.set_read_only(true, cx);
+        let restored_draft = draft.is_some();
+        backend.set_text(
+            draft.as_deref().unwrap_or(&file.text),
+            file.language,
+            window,
+            cx,
+        );
+        backend.set_read_only(file.large, cx);
+        if restored_draft {
+            tracing::info!(path = %file.path.display(), "draft dipulihkan");
+        }
+        let pane = cx.weak_entity();
+        let changed_path = file.path.clone();
+        let change = backend.on_change(
+            Box::new(move |cx| {
+                let path = changed_path.clone();
+                let _ = pane.update(cx, |pane, cx| pane.mark_changed(&path, cx));
+            }),
+            cx,
+        );
         tracing::info!(
             path = %file.path.display(),
             language = file.language.name(),
@@ -166,8 +226,13 @@ impl EditorPane {
             language: file.language,
             backend,
             large: file.large,
-            preview: !permanent,
-            dirty: false,
+            preview: !permanent && !restored_draft,
+            dirty: restored_draft,
+            disk_mtime: file.disk_mtime,
+            version: 0,
+            restored_draft,
+            draft_task: None,
+            _change: change,
         };
         self.error = None;
         let ix = self.insert_document(document);
@@ -215,8 +280,46 @@ impl EditorPane {
         }
     }
 
-    /// Tutup tab `ix`. Path diingat untuk dibuka kembali.
+    /// Tutup tab `ix`. Tab dirty meminta konfirmasi (Simpan / Jangan Simpan /
+    /// Batal). Path diingat untuk dibuka kembali.
     pub fn close(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.documents.get(ix) else {
+            return;
+        };
+        if !doc.dirty {
+            self.close_now(ix, window, cx);
+            return;
+        }
+        let path = doc.path.clone();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Simpan perubahan di {}?", doc.title()),
+            Some("Perubahan akan hilang kalau tidak disimpan."),
+            &["Simpan", "Jangan Simpan", "Batal"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(choice) = answer.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(ix) = this.index_of(&path) else {
+                    return;
+                };
+                match choice {
+                    0 => this.save(ix, SaveThen::Close, window, cx),
+                    1 => {
+                        this.discard_draft(&path, cx);
+                        this.close_now(ix, window, cx);
+                    }
+                    _ => {}
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn close_now(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.documents.len() {
             return;
         }
@@ -261,6 +364,180 @@ impl EditorPane {
         };
         let next = (active as isize + delta).rem_euclid(len as isize) as usize;
         self.activate(next, window, cx);
+    }
+
+    /// Dipanggil saat user mengubah isi dokumen `path`.
+    fn mark_changed(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(ix) = self.index_of(path) else {
+            return;
+        };
+        let delay = self.draft_delay;
+        let has_drafts = self.drafts.is_some();
+        let doc = &mut self.documents[ix];
+        doc.version += 1;
+        doc.preview = false;
+        let became_dirty = !doc.dirty;
+        doc.dirty = true;
+        if has_drafts {
+            let path = path.to_path_buf();
+            doc.draft_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |this, cx| this.write_draft(&path, cx));
+            }));
+        }
+        if became_dirty {
+            cx.notify();
+        }
+    }
+
+    /// Tulis draft dokumen `path` di background.
+    fn write_draft(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let (Some(drafts), Some(ix)) = (self.drafts.clone(), self.index_of(path)) else {
+            return;
+        };
+        if !self.documents[ix].dirty {
+            return;
+        }
+        let text = self.documents[ix].backend.text(cx);
+        let path = path.to_path_buf();
+        cx.background_executor()
+            .spawn(async move {
+                match drafts.save(&path, &text) {
+                    Ok(()) => tracing::debug!(path = %path.display(), "draft ditulis"),
+                    Err(err) => {
+                        tracing::warn!(path = %path.display(), "gagal menulis draft: {err}")
+                    }
+                }
+            })
+            .detach();
+    }
+
+    fn discard_draft(&self, path: &Path, cx: &mut Context<Self>) {
+        let Some(drafts) = self.drafts.clone() else {
+            return;
+        };
+        let path = path.to_path_buf();
+        cx.background_executor()
+            .spawn(async move {
+                if let Err(err) = drafts.remove(&path) {
+                    tracing::warn!(path = %path.display(), "gagal menghapus draft: {err}");
+                }
+            })
+            .detach();
+    }
+
+    /// Tulis draft semua dokumen dirty secara sinkron (dipanggil saat quit),
+    /// supaya perubahan dipulihkan saat file dibuka lagi.
+    pub fn flush_drafts(&self, cx: &App) {
+        let Some(drafts) = &self.drafts else {
+            return;
+        };
+        for doc in self.documents.iter().filter(|doc| doc.dirty) {
+            if let Err(err) = drafts.save(&doc.path, &doc.backend.text(cx)) {
+                tracing::warn!(path = %doc.path.display(), "gagal menulis draft: {err}");
+            }
+        }
+    }
+
+    /// Simpan tab aktif (Cmd+S).
+    pub fn save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self.active {
+            self.save(ix, SaveThen::Nothing, window, cx);
+        }
+    }
+
+    /// Simpan semua tab dirty (Cmd+Alt+S).
+    pub fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for ix in 0..self.documents.len() {
+            if self.documents[ix].dirty {
+                self.save(ix, SaveThen::Nothing, window, cx);
+            }
+        }
+    }
+
+    fn save(&mut self, ix: usize, then: SaveThen, window: &mut Window, cx: &mut Context<Self>) {
+        let force = then == SaveThen::Overwrite;
+        let Some(doc) = self.documents.get(ix) else {
+            return;
+        };
+        if doc.large || doc.backend_read_only(cx) {
+            return;
+        }
+        let path = doc.path.clone();
+        let text = doc.backend.text(cx);
+        let version = doc.version;
+        let expected = if force { None } else { doc.disk_mtime };
+        let task_path = path.clone();
+        let write = cx
+            .background_executor()
+            .spawn(async move { save_file(&task_path, &text, expected) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = write.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.finish_save(&path, version, result, then, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn finish_save(
+        &mut self,
+        path: &Path,
+        version: u64,
+        result: Result<Option<SystemTime>, SaveError>,
+        then: SaveThen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.index_of(path) else {
+            return;
+        };
+        match result {
+            Ok(mtime) => {
+                let doc = &mut self.documents[ix];
+                doc.disk_mtime = mtime;
+                doc.restored_draft = false;
+                if doc.version == version {
+                    doc.dirty = false;
+                    doc.draft_task = None;
+                    self.discard_draft(path, cx);
+                }
+                self.error = None;
+                tracing::info!(path = %path.display(), "disimpan");
+                if then == SaveThen::Close {
+                    self.close_now(ix, window, cx);
+                }
+                cx.notify();
+            }
+            Err(SaveError::Conflict { .. }) => {
+                let answer = window.prompt(
+                    PromptLevel::Warning,
+                    &format!(
+                        "{} berubah di disk sejak dibuka.",
+                        self.documents[ix].title()
+                    ),
+                    Some("Timpa file di disk dengan isi editor?"),
+                    &["Timpa", "Batal"],
+                    cx,
+                );
+                let path = path.to_path_buf();
+                cx.spawn_in(window, async move |this, cx| {
+                    if answer.await == Ok(0) {
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            if let Some(ix) = this.index_of(&path) {
+                                this.save(ix, SaveThen::Overwrite, window, cx);
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
+            Err(err) => {
+                tracing::error!("{err}");
+                self.error = Some(err.to_string().into());
+                cx.notify();
+            }
+        }
     }
 
     fn activate(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -331,6 +608,14 @@ impl Render for EditorPane {
             .children(tabs)
             .when_some(self.error.clone(), |pane, error| {
                 pane.child(banner(error, theme.danger, theme.danger_foreground))
+            })
+            .when(doc.is_some_and(|doc| doc.restored_draft), |pane| {
+                pane.child(banner(
+                    "Perubahan yang belum disimpan dipulihkan dari draft. Cmd+S untuk menyimpan."
+                        .into(),
+                    theme.info,
+                    theme.info_foreground,
+                ))
             })
             .when(doc.is_some_and(|doc| doc.large), |pane| {
                 pane.child(banner(
@@ -449,10 +734,19 @@ mod tests {
     use kilat_editor::{EditorBackend as _, EditorOptions};
     use kilat_syntax::LanguageId;
 
-    use super::EditorPane;
+    use super::{EditorPane, PaneConfig};
+
+    fn test_config(drafts: Option<kilat_config::DraftStore>) -> PaneConfig {
+        PaneConfig {
+            options: EditorOptions::default(),
+            max_highlight_bytes: 5_000_000,
+            drafts,
+            draft_delay: std::time::Duration::from_secs(5),
+        }
+    }
 
     #[gpui_kit::test]
-    fn opens_file_read_only_with_detected_language(cx: &mut TestAppContext) {
+    fn opens_file_with_detected_language(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let tmp = tempfile::tempdir().unwrap();
         let rs = tmp.path().join("lib.rs");
@@ -460,8 +754,7 @@ mod tests {
         fs::write(&rs, "pub fn x() -> u8 { 1 }\n").unwrap();
         fs::write(&bad, [0x63, 0xE9]).unwrap();
 
-        let (pane, cx) =
-            cx.add_window_view(|_, _| EditorPane::new(EditorOptions::default(), 5_000_000));
+        let (pane, cx) = cx.add_window_view(|_, _| EditorPane::new(test_config(None)));
         pane.update_in(cx, |pane, window, cx| {
             pane.open(rs.clone(), true, window, cx)
         });
@@ -471,7 +764,7 @@ mod tests {
             assert_eq!(doc.path, rs);
             assert_eq!(doc.language, LanguageId::Rust);
             assert_eq!(doc.backend.text(cx), "pub fn x() -> u8 { 1 }\n");
-            assert!(doc.backend_read_only(cx));
+            assert!(!doc.backend_read_only(cx), "T7: file biasa bisa diedit");
             assert!(pane.error.is_none());
         });
 
@@ -510,8 +803,7 @@ mod tests {
             path
         });
 
-        let (pane, cx) =
-            cx.add_window_view(|_, _| EditorPane::new(EditorOptions::default(), 5_000_000));
+        let (pane, cx) = cx.add_window_view(|_, _| EditorPane::new(test_config(None)));
         let open = |cx: &mut gpui_kit::VisualTestContext, path: &std::path::Path, permanent| {
             let path = path.to_path_buf();
             pane.update_in(cx, |pane, window, cx| {
@@ -584,5 +876,100 @@ mod tests {
         pane.update_in(cx, |pane, window, cx| pane.activate_relative(1, window, cx));
         let second = pane.read_with(cx, |pane, _| pane.active);
         assert_eq!(first.map(|_| ()), second.map(|_| ()));
+    }
+
+    /// AC T7: `kill -9` saat ada perubahan → draft dipulihkan saat file
+    /// dibuka lagi. "Crash" = window dibuang tanpa save dan tanpa flush.
+    #[gpui_kit::test]
+    fn draft_survives_crash_and_is_restored(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("notes.rs");
+        fs::write(&file, "fn asli() {}\n").unwrap();
+        let drafts = kilat_config::DraftStore::new(tmp.path().join("drafts"));
+
+        {
+            let (pane, vcx) =
+                cx.add_window_view(|_, _| EditorPane::new(test_config(Some(drafts.clone()))));
+            let path = file.clone();
+            pane.update_in(vcx, |pane, window, cx| pane.open(path, false, window, cx));
+            vcx.run_until_parked();
+            vcx.simulate_input("// belum disimpan\n");
+            vcx.run_until_parked();
+            pane.read_with(vcx, |pane, _| {
+                let doc = pane.active_document().unwrap();
+                assert!(doc.dirty);
+                assert!(!doc.preview, "edit menjadikan tab permanen");
+            });
+            assert_eq!(drafts.load(&file), None, "draft baru ditulis setelah jeda");
+            vcx.executor()
+                .advance_clock(std::time::Duration::from_secs(5));
+            vcx.run_until_parked();
+            let draft = drafts.load(&file).expect("draft ditulis setelah 5 detik");
+            assert!(draft.contains("belum disimpan"), "{draft}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), "fn asli() {}\n");
+        }
+
+        // Sesi baru (proses baru setelah kill -9): file dibuka, draft dipulihkan.
+        let (pane, vcx) =
+            cx.add_window_view(|_, _| EditorPane::new(test_config(Some(drafts.clone()))));
+        let path = file.clone();
+        pane.update_in(vcx, |pane, window, cx| pane.open(path, true, window, cx));
+        vcx.run_until_parked();
+        pane.read_with(vcx, |pane, cx| {
+            let doc = pane.active_document().unwrap();
+            assert!(doc.restored_draft);
+            assert!(doc.dirty);
+            assert!(doc.backend.text(cx).contains("belum disimpan"));
+        });
+
+        // Simpan: file ditulis, draft dihapus, mtime tersimpan.
+        pane.update_in(vcx, |pane, window, cx| pane.save_active(window, cx));
+        vcx.run_until_parked();
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("belum disimpan")
+        );
+        assert_eq!(drafts.load(&file), None);
+        pane.read_with(vcx, |pane, _| {
+            let doc = pane.active_document().unwrap();
+            assert!(!doc.dirty);
+            assert_eq!(doc.disk_mtime, fs::metadata(&file).unwrap().modified().ok());
+        });
+    }
+
+    /// AC T7: undo/redo 100 langkah konsisten.
+    #[gpui_kit::test]
+    fn undo_redo_100_steps(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("u.txt");
+        fs::write(&file, "awal\n").unwrap();
+        let (pane, vcx) = cx.add_window_view(|_, _| EditorPane::new(test_config(None)));
+        let path = file.clone();
+        pane.update_in(vcx, |pane, window, cx| pane.open(path, true, window, cx));
+        vcx.run_until_parked();
+        let state = pane.read_with(vcx, |pane, _| {
+            pane.active_document().unwrap().backend.state().clone()
+        });
+
+        let mut snapshots = vec![state.read_with(vcx, |s, _| s.text().to_string())];
+        for i in 0..100 {
+            state.update_in(vcx, |s, window, cx| s.insert(format!("{i};"), window, cx));
+            snapshots.push(state.read_with(vcx, |s, _| s.text().to_string()));
+        }
+        assert_eq!(snapshots.len(), 101);
+
+        for step in (0..100).rev() {
+            vcx.simulate_keystrokes("cmd-z");
+            let text = state.read_with(vcx, |s, _| s.text().to_string());
+            assert_eq!(text, snapshots[step], "undo ke langkah {step}");
+        }
+        for (step, expected) in snapshots.iter().enumerate().skip(1) {
+            vcx.simulate_keystrokes("cmd-shift-z");
+            let text = state.read_with(vcx, |s, _| s.text().to_string());
+            assert_eq!(&text, expected, "redo ke langkah {step}");
+        }
     }
 }

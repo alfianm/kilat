@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 gpui-kit = { workspace = true, features = ["tree-sitter"] }
+kilat-config.workspace = true
 kilat-syntax.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

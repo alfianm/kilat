@@ -92,7 +92,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: klik tunggal = tab preview (italic, diganti preview berikutnya); klik ganda = permanen
   - AC: Cmd+W tutup, Cmd+Shift+T buka kembali tab terakhir
   - Depends on: T5
-- [ ] **T7. Editing dasar + save atomik + undo/redo + autosave draft**
+- [x] **T7. Editing dasar + save atomik + undo/redo + autosave draft**
+  - Selesai: file biasa bisa diedit (file besar tetap read-only); Cmd+S / Cmd+Alt+S menulis lewat `atomic_write` (temp + `sync_all` + `rename`), mtime disimpan dan dicek (konflik → prompt Timpa/Batal); dirty + versi per dokumen; edit pada tab preview menjadikannya permanen; draft ditulis 5 detik setelah perubahan terakhir ke `drafts/` (0700, file 0600, nama = FNV-1a path), dipulihkan + banner saat file dibuka lagi, dihapus setelah save/"Jangan Simpan"; tutup tab dirty → prompt Simpan/Jangan Simpan/Batal; quit = hot exit (draft di-flush). Test gpui: crash → draft dipulihkan, undo/redo 100 langkah per langkah, Cmd+S + prompt lewat keymap sungguhan
   - AC: Cmd+S menulis lewat file temp + `rename`; mtime disimpan di buffer
   - AC: `kill -9` saat ada perubahan → draft dipulihkan saat file dibuka lagi
   - AC: undo/redo 100 langkah konsisten (gpui::test)
@@ -170,6 +171,9 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T5): AC frame scroll diukur headless (`script/perf-tests.sh`: `TestAppContext::build_with_text_system` + text system CoreText asli, `harness = false` karena platform macOS wajib di main thread) karena layar terkunci menghentikan frame di app sungguhan. `script/scroll-bench.sh` (env `KILAT_SCROLL_BENCH`, `ZED_MEASUREMENTS=1`) disiapkan untuk pengukuran in-app (T5b).
 - 2026-10-27 (T5): `kilat <folder> [file...]` membuka file dari argumen sebagai dokumen (dipakai measure.sh untuk metrik "3 tab"). Tab aktif disinkronkan ke seleksi file tree.
 - 2026-10-27 (T6): tab bar digambar sendiri (bukan `TabBar` gpui-component) untuk label italic, indikator dirty, tombol tutup, dan deteksi klik ganda. Tab dibuka ulang (Cmd+Shift+T) selalu permanen; path yang sudah tidak ada dilewati. Konfirmasi menutup tab dirty ditangani di T7 (butuh save).
+- 2026-10-27 (T7): `DraftStore` ada di kilat-config (sesuai pembagian crate di Technical Design). Format draft: header `kilat-draft 1` + path + isi; nama file hash FNV-1a 64-bit (stabil antar versi Rust, tidak butuh crate hash). Path berisi newline tidak di-draft (dicatat di log).
+- 2026-10-27 (T7): quit tidak menanyakan "simpan?"; semua dokumen dirty di-flush sebagai draft (hot exit) dan dipulihkan saat file dibuka lagi. Konfirmasi hanya saat menutup tab dirty.
+- 2026-10-27 (T7): Cmd+Z/Cmd+Shift+Z dipetakan ke aksi `Undo`/`Redo` gpui-component (keymap Kilat bisa meng-override); riwayat undo milik `EditorState` (maks 1000 transaksi). Test kill -9 disimulasikan di gpui test (window dibuang tanpa save/flush) karena app tidak bisa diketik dari luar saat layar terkunci.
 
 ## Perubahan
 

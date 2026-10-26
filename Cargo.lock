@@ -3515,6 +3515,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "gpui-pre",
+ "kilat-config",
  "kilat-syntax",
  "tempfile",
  "thiserror 2.0.21",

@@ -1,9 +1,10 @@
 //! Pasang keybinding dari `keymap.toml` ke aksi GPUI.
 
+use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::*;
 use kilat_config::Keymap;
 
-use crate::{CloseTab, NextTab, PreviousTab, Quit, ReopenClosedTab, ToggleSidebar};
+use crate::{CloseTab, NextTab, PreviousTab, Quit, ReopenClosedTab, Save, SaveAll, ToggleSidebar};
 
 /// Aksi GPUI untuk nama aksi di keymap. `None` untuk aksi yang belum
 /// diimplementasi (tombolnya dibiarkan tidak terikat).
@@ -15,6 +16,10 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
         "reopen_closed_tab" => Box::new(ReopenClosedTab),
         "next_tab" => Box::new(NextTab),
         "previous_tab" => Box::new(PreviousTab),
+        "save" => Box::new(Save),
+        "save_all" => Box::new(SaveAll),
+        "undo" => Box::new(Undo),
+        "redo" => Box::new(Redo),
         _ => return None,
     };
     Some(action)
@@ -71,6 +76,10 @@ mod tests {
             "reopen_closed_tab",
             "next_tab",
             "previous_tab",
+            "save",
+            "save_all",
+            "undo",
+            "redo",
         ] {
             assert!(action_for(name).is_some(), "{name}");
         }

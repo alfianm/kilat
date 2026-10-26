@@ -12,7 +12,7 @@ use std::{path::PathBuf, time::Instant};
 use anyhow::Result;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
-use kilat_config::{ConfigDir, Keymap, Settings};
+use kilat_config::{ConfigDir, DraftStore, Keymap, Settings};
 use kilat_workspace::Workspace;
 
 actions!(
@@ -22,6 +22,8 @@ actions!(
         ToggleSidebar,
         CloseTab,
         ReopenClosedTab,
+        Save,
+        SaveAll,
         NextTab,
         PreviousTab
     ]
@@ -60,6 +62,7 @@ fn main() -> Result<()> {
                 workspace,
                 files: args.files,
                 settings: config.settings,
+                drafts: config.drafts,
                 started,
             };
             if let Err(err) = root::open_main_window(init, cx) {
@@ -100,6 +103,8 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Args {
 pub struct Config {
     pub settings: Settings,
     pub keymap: Keymap,
+    /// `None` kalau home/config tidak tersedia; draft autosave dinonaktifkan.
+    pub drafts: Option<DraftStore>,
 }
 
 /// Muat `settings.toml` dan `keymap.toml`. Tidak pernah gagal: masalah apa pun
@@ -112,6 +117,7 @@ fn load_config() -> Config {
             return Config {
                 settings: Settings::default(),
                 keymap: Keymap::default(),
+                drafts: None,
             };
         }
     };
@@ -120,6 +126,7 @@ fn load_config() -> Config {
     Config {
         settings: settings.value,
         keymap: keymap.value,
+        drafts: Some(DraftStore::new(dir.drafts_path())),
     }
 }
 

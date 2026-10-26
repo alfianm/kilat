@@ -7,6 +7,7 @@ use std::{
     time::SystemTime,
 };
 
+use kilat_config::fsutil::atomic_write;
 use kilat_syntax::{LanguageId, detect_with_first_line};
 
 /// File di atas batas ini tidak dibuka sama sekali (melindungi RAM).
@@ -84,9 +85,89 @@ pub fn load_file(path: &Path, max_highlight_bytes: u64) -> Result<LoadedFile, Lo
     })
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error("gagal menyimpan {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{path} berubah di disk sejak dibuka")]
+    Conflict { path: PathBuf },
+}
+
+/// mtime file di disk saat ini (`None` kalau file tidak ada).
+pub fn disk_mtime(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|meta| meta.modified()).ok()
+}
+
+/// Simpan `text` ke `path` secara atomik (temp di folder yang sama + `rename`).
+///
+/// Kalau `expected_mtime` diberikan dan mtime di disk berbeda, file telah
+/// diubah pihak lain: kembalikan [`SaveError::Conflict`] tanpa menulis.
+/// Mengembalikan mtime baru setelah tulis.
+pub fn save_file(
+    path: &Path,
+    text: &str,
+    expected_mtime: Option<SystemTime>,
+) -> Result<Option<SystemTime>, SaveError> {
+    if let Some(expected) = expected_mtime
+        && let Some(current) = disk_mtime(path)
+        && current != expected
+    {
+        return Err(SaveError::Conflict {
+            path: path.to_path_buf(),
+        });
+    }
+    atomic_write(path, text.as_bytes()).map_err(|source| SaveError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    Ok(disk_mtime(path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_writes_atomically_and_detects_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.rs");
+        fs::write(&path, "lama").unwrap();
+        let loaded = load_file(&path, 1024).unwrap();
+
+        let mtime = save_file(&path, "baru", loaded.disk_mtime).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "baru");
+        assert!(mtime.is_some());
+        let leftovers = fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(leftovers, 1, "file temp tertinggal");
+
+        // Diubah pihak lain setelah save terakhir: konflik, isi tidak ditimpa.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&path, "dari luar").unwrap();
+        let stale = Some(std::time::UNIX_EPOCH);
+        assert!(matches!(
+            save_file(&path, "milik kilat", stale),
+            Err(SaveError::Conflict { .. })
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "dari luar");
+
+        // Tanpa mtime yang diharapkan (paksa simpan): ditulis.
+        save_file(&path, "paksa", None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "paksa");
+    }
+
+    #[test]
+    fn save_to_missing_dir_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tidak/ada.rs");
+        assert!(matches!(
+            save_file(&path, "x", None),
+            Err(SaveError::Io { .. })
+        ));
+    }
 
     #[test]
     fn loads_utf8_and_detects_language() {
