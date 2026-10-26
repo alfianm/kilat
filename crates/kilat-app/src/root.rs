@@ -113,7 +113,10 @@ pub struct KilatWindow {
     _subscriptions: Vec<Subscription>,
 }
 
-pub fn open_main_window(init: MainWindowInit, cx: &mut App) -> Result<()> {
+pub fn open_main_window(
+    init: MainWindowInit,
+    cx: &mut App,
+) -> Result<(AnyWindowHandle, Entity<KilatWindow>)> {
     let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -126,12 +129,13 @@ pub fn open_main_window(init: MainWindowInit, cx: &mut App) -> Result<()> {
     };
     let started = init.started;
 
-    gpui_kit::open_window(options, cx, move |window, cx| {
+    let (handle, view) = gpui_kit::open_window(options, cx, move |window, cx| {
         cx.new(|cx| KilatWindow::new(init, window, cx))
     })?;
+    crate::open::register_window(handle, &view, cx);
     tracing::debug!(ms = started.elapsed().as_millis(), "window dibuka");
     cx.activate(true);
-    Ok(())
+    Ok((handle, view))
 }
 
 fn window_title(workspace: Option<&Workspace>) -> String {
@@ -225,6 +229,31 @@ impl KilatWindow {
 
     /// Pantau perubahan file workspace; batch path diteruskan ke tree dan
     /// editor di UI thread.
+    /// Buka `paths` sebagai tab permanen (dari Finder / Cmd+O).
+    pub fn open_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_pane.update(cx, |pane, cx| {
+            for path in paths {
+                pane.open(path, true, window, cx);
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub fn has_workspace(&self) -> bool {
+        self.workspace.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn tab_count(&self, cx: &App) -> usize {
+        self.editor_pane.read(cx).tab_count()
+    }
+
+    /// Window kosong: tanpa folder dan tanpa tab. Ditutup saat folder dibuka
+    /// dari luar supaya tidak tertinggal.
+    pub fn is_pristine(&self, cx: &App) -> bool {
+        self.workspace.is_none() && self.editor_pane.read(cx).is_empty()
+    }
+
     fn watch_workspace(
         workspace: &Workspace,
         window: &mut Window,

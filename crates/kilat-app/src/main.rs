@@ -6,6 +6,7 @@ mod find_bar;
 mod fonts;
 mod keymap;
 mod logging;
+mod open;
 mod project_search;
 mod quick_open;
 mod root;
@@ -73,22 +74,37 @@ fn main() -> Result<()> {
             .inspect_err(|err| tracing::error!("gagal membuka workspace: {err}"))
             .ok()
     });
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx| {
-            tracing::debug!(ms = started.elapsed().as_millis(), "platform siap");
-            gpui_kit::init(cx);
-            Theme::change(ThemeMode::Dark, None, cx);
-            theme::apply(&theme::load(&config.settings, config.dir.as_ref()), cx);
-            bind_global_keys(&config.keymap, cx);
-            cx.set_global(AppConfig {
-                settings: config.settings.clone(),
-                drafts: config.drafts.clone(),
-                dir: config.dir.clone(),
-            });
-            fonts::apply_editor_font(&config.settings.editor, cx);
-            tracing::debug!(ms = started.elapsed().as_millis(), "gpui_kit::init selesai");
+    // Finder (double-click, Open With, `open -a Kilat`) mengirim URL `file://`
+    // lewat delegate macOS, bisa sebelum window pertama dibuka.
+    let (open_tx, open_rx) = async_channel::unbounded::<Vec<PathBuf>>();
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    app.on_open_urls(move |urls| {
+        let paths = open::paths_from_urls(&urls);
+        if !paths.is_empty() {
+            let _ = open_tx.try_send(paths);
+        }
+    });
+    app.run(move |cx| {
+        tracing::debug!(ms = started.elapsed().as_millis(), "platform siap");
+        gpui_kit::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        theme::apply(&theme::load(&config.settings, config.dir.as_ref()), cx);
+        bind_global_keys(&config.keymap, cx);
+        cx.set_global(AppConfig {
+            settings: config.settings.clone(),
+            drafts: config.drafts.clone(),
+            dir: config.dir.clone(),
+            watch_files: true,
+        });
+        fonts::apply_editor_font(&config.settings.editor, cx);
+        tracing::debug!(ms = started.elapsed().as_millis(), "gpui_kit::init selesai");
 
+        let mut pending = Vec::new();
+        while let Ok(paths) = open_rx.try_recv() {
+            pending.extend(paths);
+        }
+        let from_cli = workspace.is_some() || !args.files.is_empty();
+        if from_cli || pending.is_empty() {
             let init = root::MainWindowInit {
                 workspace,
                 files: args.files,
@@ -102,7 +118,17 @@ fn main() -> Result<()> {
                 tracing::error!("gagal membuka window: {err:#}");
                 cx.quit();
             }
-        });
+        }
+        if !pending.is_empty() {
+            open::open_paths(pending, cx);
+        }
+        cx.spawn(async move |cx| {
+            while let Ok(paths) = open_rx.recv().await {
+                cx.update(|cx| open::open_paths(paths, cx));
+            }
+        })
+        .detach();
+    });
 
     tracing::info!("kilat exit");
     Ok(())
@@ -132,62 +158,33 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Args {
     parsed
 }
 
-/// Config yang dibutuhkan untuk membuka window baru (Cmd+O).
+/// Config yang dibutuhkan untuk membuka window baru (Cmd+O, Finder).
 pub struct AppConfig {
     pub settings: Settings,
     pub drafts: Option<DraftStore>,
     pub dir: Option<ConfigDir>,
+    /// Lihat `MainWindowInit::watch_files`.
+    pub watch_files: bool,
 }
 
 impl Global for AppConfig {}
 
-/// Cmd+O: pilih folder lalu buka di window baru.
+/// Cmd+O: pilih file dan/atau folder. Folder dibuka di window baru, file
+/// sebagai tab di window aktif.
 fn open_folder(_: &OpenFolder, cx: &mut App) {
     let picked = cx.prompt_for_paths(PathPromptOptions {
-        files: false,
+        files: true,
         directories: true,
-        multiple: false,
-        prompt: Some("Buka Folder".into()),
+        multiple: true,
+        prompt: Some("Buka".into()),
     });
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(paths))) = picked.await else {
             return;
         };
-        let Some(path) = paths.into_iter().next() else {
-            return;
-        };
-        cx.update(|cx| open_workspace_window(&path, cx));
+        cx.update(|cx| open::open_paths(paths, cx));
     })
     .detach();
-}
-
-/// Buka `path` sebagai workspace di window baru.
-pub fn open_workspace_window(path: &std::path::Path, cx: &mut App) {
-    let Some(config) = cx.try_global::<AppConfig>() else {
-        return;
-    };
-    let settings = config.settings.clone();
-    let drafts = config.drafts.clone();
-    let dir = config.dir.clone();
-    let workspace = match Workspace::open(path, settings.files.respect_gitignore) {
-        Ok(workspace) => workspace,
-        Err(err) => {
-            tracing::error!("gagal membuka folder: {err}");
-            return;
-        }
-    };
-    let init = root::MainWindowInit {
-        workspace: Some(workspace),
-        files: Vec::new(),
-        settings,
-        drafts,
-        config_dir: dir,
-        watch_files: true,
-        started: Instant::now(),
-    };
-    if let Err(err) = root::open_main_window(init, cx) {
-        tracing::error!("gagal membuka window: {err:#}");
-    }
 }
 
 /// Settings dan keymap yang sudah dimuat (default kalau file rusak).
@@ -250,7 +247,7 @@ fn set_menus(cx: &mut App) {
         ]),
         Menu::new("File").items([
             MenuItem::action("File Baru…", NewFile),
-            MenuItem::action("Buka Folder…", OpenFolder),
+            MenuItem::action("Buka…", OpenFolder),
             MenuItem::separator(),
             MenuItem::action("Simpan", Save),
             MenuItem::action("Simpan Semua", SaveAll),

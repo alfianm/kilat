@@ -31,14 +31,27 @@ cargo packager -p kilat-app --release   # → target/release/bundle/macos/Kilat.
 script/bundle.sh                        # alternatif tanpa cargo-packager (dipakai CI)
 ```
 
+## Install
+
+```sh
+cargo packager -p kilat-app --release
+ditto target/release/bundle/macos/Kilat.app /Applications/Kilat.app
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Kilat.app
+```
+
+Hapus: `rm -rf /Applications/Kilat.app` (config dan log di bawah tidak ikut terhapus).
+
 ## Menjalankan
 
 ```sh
 target/release/kilat path/ke/project [file ...]
-open target/release/bundle/macos/Kilat.app --args path/ke/project
+open -a Kilat file.rs                 # file → tab di window yang terbuka
+open -a Kilat path/ke/project         # folder → window baru
 ```
 
-Tanpa argumen, window kosong terbuka; pakai Cmd+O untuk membuka folder.
+Dari Finder: klik kanan file → Open With → Kilat (atau double-click kalau Kilat dijadikan
+default lewat Get Info → "Open with" → "Change All…"), atau seret folder ke ikon Kilat di Dock.
+Tanpa argumen, window kosong terbuka; Cmd+O memilih file dan/atau folder.
 
 - Config: `~/Library/Application Support/Kilat/` (`settings.toml`, `keymap.toml`, `drafts/`,
   `themes/<nama>.toml` atau tema VS Code `themes/<nama>.json`). Dibuat otomatis dari default saat pertama jalan; `settings.toml`
@@ -52,7 +65,7 @@ Tanpa argumen, window kosong terbuka; pakai Cmd+O untuk membuka folder.
 | --- | --- | --- | --- |
 | Quick open | Cmd+P | Find / replace | Cmd+F / Cmd+Option+F |
 | Find in project | Cmd+Shift+F | Toggle sidebar | Cmd+B |
-| File baru / buka folder | Cmd+N / Cmd+O | Simpan / simpan semua | Cmd+S / Cmd+Option+S |
+| File baru / buka file/folder | Cmd+N / Cmd+O | Simpan / simpan semua | Cmd+S / Cmd+Option+S |
 | Tutup tab / buka lagi | Cmd+W / Cmd+Shift+T | Tab berikut / sebelumnya | Cmd+Option+→ / ← |
 | Ke baris | Cmd+G | Pilih kemunculan berikut | Cmd+D |
 | Tambah kursor | Option+klik | Toggle komentar | Cmd+/ |
@@ -114,6 +127,7 @@ terlama 4,4 ms.
 | Pemakaian harian 10 hari (G2) | ⏳ menunggu pemakaian oleh Alfian |
 | Scroll diukur di app sungguhan dengan layar aktif | ⏳ T5b |
 | Importer tema VS Code (`themes/<nama>.json`) | ✅ T16 |
+| Buka file/folder dari Finder, `open -a Kilat`, Cmd+O untuk file | ✅ T17 |
 
 Di luar scope v1: LSP, terminal, git panel, AI, extension, formatter (lihat PRD).
 

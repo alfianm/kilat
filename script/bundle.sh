@@ -39,6 +39,8 @@ cat >"$APP/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+# CFBundleDocumentTypes (sama dengan info-plist-path cargo-packager).
+/usr/libexec/PlistBuddy -c "Merge crates/kilat-app/assets/Info.plist" "$APP/Contents/Info.plist" >/dev/null
 
 codesign --force --sign - "$APP" >/dev/null 2>&1 || echo "peringatan: codesign ad-hoc gagal" >&2
 du -sh "$APP"

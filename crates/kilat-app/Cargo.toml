@@ -51,3 +51,5 @@ icons = ["assets/AppIcon.icns"]
 [package.metadata.packager.macos]
 minimum-system-version = "14.0"
 signing-identity = "-"
+# CFBundleDocumentTypes: Finder "Open With" dan drop folder ke ikon Dock.
+info-plist-path = "assets/Info.plist"

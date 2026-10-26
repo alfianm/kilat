@@ -112,6 +112,8 @@ pub struct EditorPane {
     closed: Vec<PathBuf>,
     /// Posisi kursor yang diterapkan setelah file selesai dimuat (`open_at`).
     pending_cursor: Option<(PathBuf, CursorPosition)>,
+    /// Jumlah file yang sedang dibaca di background.
+    loading: usize,
     options: EditorOptions,
     max_highlight_bytes: u64,
     drafts: Option<DraftStore>,
@@ -157,6 +159,7 @@ impl EditorPane {
             active: None,
             closed: Vec::new(),
             pending_cursor: None,
+            loading: 0,
             options: config.options,
             max_highlight_bytes: config.max_highlight_bytes,
             drafts: config.drafts,
@@ -183,6 +186,16 @@ impl EditorPane {
     #[cfg(test)]
     pub fn active_soft_wrap(&self) -> Option<bool> {
         self.active_document().map(|doc| doc.soft_wrap)
+    }
+
+    #[cfg(test)]
+    pub fn tab_count(&self) -> usize {
+        self.documents.len()
+    }
+
+    /// Tidak ada tab dan tidak ada file yang sedang dimuat.
+    pub fn is_empty(&self) -> bool {
+        self.documents.is_empty() && self.loading == 0
     }
 
     pub fn active_document(&self) -> Option<&Document> {
@@ -221,16 +234,20 @@ impl EditorPane {
                 .filter(|draft| *draft != file.text && !file.large);
             Ok::<_, kilat_editor::LoadError>((file, draft))
         });
+        self.loading += 1;
         cx.spawn_in(window, async move |this, cx| {
             let result = load.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok((file, draft)) => {
-                    this.insert_loaded(file, draft, permanent, requested, window, cx)
-                }
-                Err(err) => {
-                    tracing::warn!("{err}");
-                    this.error = Some(err.to_string().into());
-                    cx.notify();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.loading = this.loading.saturating_sub(1);
+                match result {
+                    Ok((file, draft)) => {
+                        this.insert_loaded(file, draft, permanent, requested, window, cx)
+                    }
+                    Err(err) => {
+                        tracing::warn!("{err}");
+                        this.error = Some(err.to_string().into());
+                        cx.notify();
+                    }
                 }
             });
         })
