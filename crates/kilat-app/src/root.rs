@@ -8,19 +8,20 @@ use std::{
 
 use anyhow::Result;
 use gpui_kit::component::{
-    ActiveTheme as _, h_resizable, resizable_panel, status_bar::StatusBar, v_flex,
+    ActiveTheme as _, h_flex, h_resizable, resizable_panel, status_bar::StatusBar, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use kilat_config::{ConfigDir, DraftStore, Settings};
-use kilat_editor::EditorOptions;
+use kilat_editor::{CursorPosition, EditorOptions};
 use kilat_workspace::{FileIndex, Workspace, WorkspaceWatcher};
 
 use crate::{
-    CloseTab, Find, FindReplace, NewFile, NextTab, PreviousTab, QuickOpenFile, ReopenClosedTab,
-    Save, SaveAll, ToggleSidebar,
+    CloseTab, Find, FindInProject, FindReplace, NewFile, NextTab, PreviousTab, QuickOpenFile,
+    ReopenClosedTab, Save, SaveAll, ToggleSidebar,
     editor_pane::{EditorPane, EditorPaneEvent, PaneConfig, display_path},
     file_tree::{FileTreeEvent, FileTreeView},
+    project_search::{ProjectSearch, ProjectSearchEvent},
     quick_open::{QuickOpen, QuickOpenEvent},
 };
 
@@ -51,12 +52,24 @@ pub struct MainWindowInit {
     pub drafts: Option<DraftStore>,
     /// Folder config untuk hot-reload `settings.toml` (dan tema user).
     pub config_dir: Option<ConfigDir>,
+    /// Pantau perubahan file workspace (dimatikan di sebagian test GPUI:
+    /// scheduler test tidak menerima wake dari thread watcher).
+    pub watch_files: bool,
     pub started: Instant,
+}
+
+/// Isi sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidebarView {
+    Explorer,
+    Search,
 }
 
 pub struct KilatWindow {
     workspace: Option<Workspace>,
     file_tree: Entity<FileTreeView>,
+    project_search: Entity<ProjectSearch>,
+    sidebar_view: SidebarView,
     editor_pane: Entity<EditorPane>,
     sidebar_open: bool,
     /// Fokus root: menerima keybinding global saat tidak ada editor aktif.
@@ -116,6 +129,9 @@ impl KilatWindow {
         cx.on_next_frame(window, move |_, _, _| log_startup(started));
 
         let file_tree = cx.new(|cx| FileTreeView::new(init.workspace.clone(), cx));
+        let respect_gitignore = init.settings.files.respect_gitignore;
+        let project_search =
+            cx.new(|cx| ProjectSearch::new(init.workspace.clone(), respect_gitignore, window, cx));
         let editor_pane = cx.new(|_| {
             EditorPane::new(PaneConfig {
                 options: editor_options(&init.settings),
@@ -135,6 +151,7 @@ impl KilatWindow {
         let subscriptions = vec![
             cx.subscribe_in(&file_tree, window, Self::on_file_tree_event),
             cx.subscribe_in(&editor_pane, window, Self::on_editor_pane_event),
+            cx.subscribe_in(&project_search, window, Self::on_project_search_event),
         ];
         editor_pane.update(cx, |pane, cx| {
             for path in init.files {
@@ -148,6 +165,7 @@ impl KilatWindow {
         let watcher = init
             .workspace
             .as_ref()
+            .filter(|_| init.watch_files)
             .and_then(|workspace| Self::watch_workspace(workspace, window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -159,6 +177,8 @@ impl KilatWindow {
         Self {
             workspace: init.workspace,
             file_tree,
+            project_search,
+            sidebar_view: SidebarView::Explorer,
             editor_pane,
             sidebar_open: true,
             focus_handle,
@@ -226,6 +246,82 @@ impl KilatWindow {
                 }
             });
         }));
+    }
+
+    fn find_in_project(&mut self, _: &FindInProject, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.is_none() {
+            return;
+        }
+        self.sidebar_open = true;
+        self.sidebar_view = SidebarView::Search;
+        self.project_search
+            .update(cx, |search, cx| search.focus(window, cx));
+        cx.notify();
+    }
+
+    fn on_project_search_event(
+        &mut self,
+        _: &Entity<ProjectSearch>,
+        event: &ProjectSearchEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ProjectSearchEvent::Open { path, line, column } => {
+                let position = CursorPosition {
+                    line: *line,
+                    column: *column,
+                };
+                let path = path.clone();
+                self.editor_pane
+                    .update(cx, |pane, cx| pane.open_at(path, position, window, cx));
+            }
+        }
+    }
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let tab = |id: &'static str, label: &'static str, view: SidebarView, active: bool| {
+            div()
+                .id(id)
+                .px_2()
+                .py_1()
+                .text_xs()
+                .when(active, |el| el.text_color(theme.foreground))
+                .when(!active, |el| el.text_color(theme.muted_foreground))
+                .hover(|style| style.text_color(theme.foreground))
+                .child(label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.sidebar_view = view;
+                    cx.notify();
+                }))
+        };
+        let content = match self.sidebar_view {
+            SidebarView::Explorer => self.file_tree.clone().into_any_element(),
+            SidebarView::Search => self.project_search.clone().into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .bg(theme.sidebar)
+            .child(
+                h_flex()
+                    .px_1()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(tab(
+                        "sidebar-explorer",
+                        "EXPLORER",
+                        SidebarView::Explorer,
+                        self.sidebar_view == SidebarView::Explorer,
+                    ))
+                    .child(tab(
+                        "sidebar-search",
+                        "CARI",
+                        SidebarView::Search,
+                        self.sidebar_view == SidebarView::Search,
+                    )),
+            )
+            .child(div().flex_1().min_h_0().child(content))
     }
 
     fn quick_open_file(&mut self, _: &QuickOpenFile, window: &mut Window, cx: &mut Context<Self>) {
@@ -472,6 +568,7 @@ fn log_startup(started: Instant) {
 
 impl Render for KilatWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sidebar = self.render_sidebar(cx).into_any_element();
         let status_left = self.status_left(cx);
         let status_right = self.status_right(cx);
         let theme = cx.theme();
@@ -486,6 +583,7 @@ impl Render for KilatWindow {
             .on_action(cx.listener(Self::reopen_closed_tab))
             .on_action(cx.listener(Self::new_file))
             .on_action(cx.listener(Self::quick_open_file))
+            .on_action(cx.listener(Self::find_in_project))
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::find_replace))
             .on_action(cx.listener(Self::save))
@@ -503,7 +601,7 @@ impl Render for KilatWindow {
                                 .size(px(SIDEBAR_WIDTH))
                                 .size_range(px(160.)..px(600.))
                                 .visible(self.sidebar_open)
-                                .child(self.file_tree.clone()),
+                                .child(sidebar),
                         )
                         .child(resizable_panel().child(self.editor_pane.clone())),
                 ),
@@ -590,6 +688,7 @@ mod tests {
                     settings: Settings::default(),
                     drafts: None,
                     config_dir: None,
+                    watch_files: false,
                     started: Instant::now(),
                 },
                 window,
@@ -634,6 +733,7 @@ mod tests {
                     settings: Settings::default(),
                     drafts: None,
                     config_dir: None,
+                    watch_files: false,
                     started: Instant::now(),
                 },
                 window,
@@ -697,6 +797,7 @@ mod tests {
                 settings: Settings::default(),
                 drafts: None,
                 config_dir: None,
+                watch_files: false,
                 started: Instant::now(),
             },
         );
@@ -776,6 +877,7 @@ mod tests {
                 settings,
                 drafts: None,
                 config_dir: Some(dir.clone()),
+                watch_files: false,
                 started: Instant::now(),
             },
         );
@@ -826,6 +928,7 @@ mod tests {
                 settings: Settings::default(),
                 drafts: None,
                 config_dir: None,
+                watch_files: false,
                 started: Instant::now(),
             },
         );
@@ -858,6 +961,7 @@ mod tests {
                 settings: Settings::default(),
                 drafts: None,
                 config_dir: None,
+                watch_files: true,
                 started: Instant::now(),
             },
         );
@@ -911,6 +1015,7 @@ mod tests {
                 settings: Settings::default(),
                 drafts: None,
                 config_dir: None,
+                watch_files: false,
                 started: Instant::now(),
             },
         );
@@ -959,5 +1064,72 @@ mod tests {
         vcx.simulate_keystrokes("escape");
         vcx.run_until_parked();
         assert!(!root.read_with(vcx, |root, _| root.quick_open_visible));
+    }
+
+    /// AC T13: Cmd+Shift+F, hasil mengalir, `.gitignore` dihormati, klik hasil
+    /// membuka file di baris dan kolom yang tepat.
+    #[gpui_kit::test]
+    fn find_in_project_opens_result_at_line_and_column(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::keymap::bind(&Keymap::default(), cx));
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join(".gitignore"), "build/\n").unwrap();
+        fs::create_dir_all(tmp.path().join("build")).unwrap();
+        fs::write(tmp.path().join("build/out.js"), "needle\n").unwrap();
+        fs::create_dir_all(tmp.path().join("src")).unwrap();
+        fs::write(
+            tmp.path().join("src/a.rs"),
+            "fn a() {}\n\n    let x = needle();\n",
+        )
+        .unwrap();
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let target = workspace.root().join("src/a.rs");
+        let (root, vcx) = open_kilat(
+            cx,
+            MainWindowInit {
+                workspace: Some(workspace),
+                files: Vec::new(),
+                settings: Settings::default(),
+                drafts: None,
+                config_dir: None,
+                watch_files: false,
+                started: Instant::now(),
+            },
+        );
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("cmd-shift-f");
+        vcx.run_until_parked();
+        assert!(root.read_with(vcx, |root, _| root.sidebar_view
+            == super::SidebarView::Search));
+
+        vcx.simulate_input("needle");
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        vcx.run_until_parked();
+        let search = root.read_with(vcx, |root, _| root.project_search.clone());
+        let found: Vec<_> = search.read_with(vcx, |search, _| {
+            search
+                .files()
+                .iter()
+                .map(|file| file.path.clone())
+                .collect()
+        });
+        assert_eq!(found, vec![target.clone()], "build/ di-ignore");
+
+        // Baris 0 = judul file, baris 1 = hasil pertama.
+        search.update(vcx, |search, cx| search.open_row(1, cx));
+        vcx.run_until_parked();
+        let (path, cursor) = root.read_with(vcx, |root, cx| {
+            let doc = root.editor_pane.read(cx).active_document().unwrap();
+            (doc.path.clone(), doc.backend.cursor(cx))
+        });
+        assert_eq!(path, target);
+        assert_eq!(
+            cursor,
+            kilat_editor::CursorPosition {
+                line: 2,
+                column: 12
+            }
+        );
     }
 }

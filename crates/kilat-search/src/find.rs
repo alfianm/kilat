@@ -38,7 +38,7 @@ impl SearchQuery {
         }
     }
 
-    fn compile(&self) -> Result<Regex, SearchError> {
+    pub(crate) fn compile(&self) -> Result<Regex, SearchError> {
         let source = if self.regex {
             self.pattern.clone()
         } else {

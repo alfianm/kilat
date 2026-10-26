@@ -7,7 +7,7 @@ use gpui_kit::*;
 use kilat_config::Keymap;
 
 use crate::{
-    CloseTab, Find, FindReplace, NewFile, NextTab, PreviousTab, QuickOpenFile, Quit,
+    CloseTab, Find, FindInProject, FindReplace, NewFile, NextTab, PreviousTab, QuickOpenFile, Quit,
     ReopenClosedTab, Save, SaveAll, ToggleSidebar,
 };
 
@@ -25,6 +25,7 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
         "quick_open" => Box::new(QuickOpenFile),
         "find" => Box::new(Find),
         "replace" => Box::new(FindReplace),
+        "find_in_project" => Box::new(FindInProject),
         "save" => Box::new(Save),
         "save_all" => Box::new(SaveAll),
         "undo" => Box::new(Undo),
@@ -111,6 +112,7 @@ mod tests {
             "quick_open",
             "find",
             "replace",
+            "find_in_project",
             "save",
             "save_all",
             "undo",

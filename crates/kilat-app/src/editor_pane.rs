@@ -104,6 +104,8 @@ pub struct EditorPane {
     active: Option<usize>,
     /// Path tab yang ditutup, terbaru di akhir.
     closed: Vec<PathBuf>,
+    /// Posisi kursor yang diterapkan setelah file selesai dimuat (`open_at`).
+    pending_cursor: Option<(PathBuf, CursorPosition)>,
     options: EditorOptions,
     max_highlight_bytes: u64,
     drafts: Option<DraftStore>,
@@ -148,6 +150,7 @@ impl EditorPane {
             documents: Vec::new(),
             active: None,
             closed: Vec::new(),
+            pending_cursor: None,
             options: config.options,
             max_highlight_bytes: config.max_highlight_bytes,
             drafts: config.drafts,
@@ -217,6 +220,25 @@ impl EditorPane {
             });
         })
         .detach();
+    }
+
+    /// Buka `path` sebagai tab permanen dan taruh kursor di `position`
+    /// (hasil find in project).
+    pub fn open_at(
+        &mut self,
+        path: PathBuf,
+        position: CursorPosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ix) = self.index_of(&path) {
+            self.documents[ix].preview = false;
+            self.activate(ix, window, cx);
+            self.documents[ix].backend.set_cursor(position, window, cx);
+            return;
+        }
+        self.pending_cursor = Some((path.clone(), position));
+        self.open(path, true, window, cx);
     }
 
     fn index_of(&self, path: &Path) -> Option<usize> {
@@ -303,6 +325,13 @@ impl EditorPane {
         let ix = self.insert_document(document);
         self.schedule_brackets(id, Duration::ZERO, cx);
         self.activate(ix, window, cx);
+        if let Some((path, position)) = self.pending_cursor.take() {
+            if path == self.documents[ix].path {
+                self.documents[ix].backend.set_cursor(position, window, cx);
+            } else {
+                self.pending_cursor = Some((path, position));
+            }
+        }
 
         if let Some(total) = bench_lines
             && self.scroll_bench.is_none()

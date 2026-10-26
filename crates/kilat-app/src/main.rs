@@ -6,6 +6,7 @@ mod find_bar;
 mod fonts;
 mod keymap;
 mod logging;
+mod project_search;
 mod quick_open;
 mod root;
 mod theme;
@@ -35,6 +36,7 @@ actions!(
         Find,
         FindReplace,
         QuickOpenFile,
+        FindInProject,
         NextTab,
         PreviousTab
     ]
@@ -76,6 +78,7 @@ fn main() -> Result<()> {
                 settings: config.settings,
                 drafts: config.drafts,
                 config_dir: config.dir,
+                watch_files: true,
                 started,
             };
             if let Err(err) = root::open_main_window(init, cx) {

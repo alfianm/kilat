@@ -126,7 +126,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: index 50.000 nama file < 1 s di background, UI tidak freeze
   - AC: query `usrctrl` menemukan `UserController.php` di 5 hasil teratas
   - Depends on: T3
-- [ ] **T13. Find in project (Cmd+Shift+F) dengan hasil streaming**
+- [x] **T13. Find in project (Cmd+Shift+F) dengan hasil streaming**
+  - Selesai: `kilat_search::search_project` (walker paralel `ignore` + `grep-searcher`/`grep-regex`, menghormati `.gitignore`, file biner/> 10 MB dilewati, batas 10.000 baris, bisa dibatalkan) melaporkan hasil per file; 50.000 file: hasil pertama 5,5 ms, selesai 0,94 dtk. Panel CARI di sidebar (toggle EXPLORER/CARI), debounce 250 ms, toggle case/regex, hasil dikelompokkan per file dengan highlight; klik membuka file di baris + kolom (UTF-16) tepat lewat `open_at`. Test: unit kilat-search + gpui test alur Cmd+Shift+F
   - AC: hasil pertama tampil < 100 ms di project 50.000 file; hormati `.gitignore`
   - AC: klik hasil membuka file di baris dan kolom tepat
   - Depends on: T6, T12
@@ -193,6 +194,8 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T11): `notify` 8.2.1 (hanya fitur `macos_fsevent`) dan `async-channel` 2.5.0 sudah ada di graph dependency GPUI, jadi tidak menambah crate baru. Hanya root workspace yang dipantau; file yang dibuka dari luar workspace (argumen CLI) tidak di-reload otomatis, tetapi konflik tetap tertangkap saat save (cek mtime).
 - 2026-10-27 (T11): "Pertahankan" tidak memperbarui mtime yang tercatat, sehingga Cmd+S berikutnya tetap menampilkan prompt Timpa/Batal (tidak menimpa diam-diam).
 - 2026-10-27 (T12): memakai `nucleo-matcher` 0.3.1 (inti crate `nucleo`) langsung, bukan `nucleo` 0.5, karena `nucleo` membawa thread pool sendiri; pencarian dijalankan di background executor GPUI per ketikan. File yang di-ignore tidak masuk index quick open (seperti `search.exclude` VS Code), walau tetap terlihat redup di sidebar.
+- 2026-10-27 (T13): hasil find in project dialirkan lewat buffer bersama yang dikuras UI tiap 16 ms selama pencarian (bukan channel yang membangunkan task dari thread walker): update UI ter-batch dan deterministik di scheduler test GPUI. Untuk alasan yang sama watcher file bisa dimatikan lewat `MainWindowInit::watch_files` di test (aktif di app).
+- 2026-10-27 (T13): panel find in project menggantikan isi sidebar (tab EXPLORER/CARI) seperti VS Code; satu baris hasil per baris file (semua kecocokan di baris itu di-highlight), klik menuju kecocokan pertama.
 
 ## Perubahan
 
