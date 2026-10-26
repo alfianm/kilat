@@ -1,0 +1,19 @@
+[package]
+name = "kilat-workspace"
+description = "Kilat: model workspace, file tree lazy, index file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ignore.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,5 +1,6 @@
 //! Kilat: code editor ringan berbasis GPUI untuk macOS.
 
+mod file_tree;
 mod fonts;
 mod keymap;
 mod logging;
@@ -11,6 +12,7 @@ use anyhow::Result;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 use kilat_config::{ConfigDir, Keymap, Settings};
+use kilat_workspace::Workspace;
 
 actions!(kilat, [Quit, ToggleSidebar]);
 
@@ -27,6 +29,11 @@ fn main() -> Result<()> {
 
     tracing::debug!(ms = started.elapsed().as_millis(), "logging siap");
     let config = load_config();
+    let workspace = workspace_root.and_then(|root| {
+        Workspace::open(&root, config.settings.files.respect_gitignore)
+            .inspect_err(|err| tracing::error!("gagal membuka workspace: {err}"))
+            .ok()
+    });
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
@@ -37,7 +44,7 @@ fn main() -> Result<()> {
             fonts::apply_editor_font(&config.settings.editor, cx);
             tracing::debug!(ms = started.elapsed().as_millis(), "gpui_kit::init selesai");
 
-            if let Err(err) = root::open_main_window(workspace_root, started, cx) {
+            if let Err(err) = root::open_main_window(workspace, started, cx) {
                 tracing::error!("gagal membuka window: {err:#}");
                 cx.quit();
             }

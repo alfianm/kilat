@@ -62,7 +62,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: file tidak ada → dibuat dari default; file rusak → error jelas di log, app tetap jalan dengan default
   - AC: unit test untuk 3 kasus (tidak ada, valid, rusak)
   - Depends on: T1
-- [ ] **T3. `kilat-workspace`: model workspace + file tree lazy yang menghormati `.gitignore`**
+- [x] **T3. `kilat-workspace`: model workspace + file tree lazy yang menghormati `.gitignore`**
+  - Selesai: `Workspace::open` hanya kanonikalisasi root; `list_dir` per folder di background executor; `FileTree` (expand/collapse + baris datar) dirender dengan `uniform_list`; entri di-ignore `opacity(0.5)`; symlink keluar root/rusak = `ExternalSymlink` (tidak bisa dibuka/expand). Test: 50.000 file < 200 ms, ignore + negasi + `.gitignore` bersarang, symlink, `#[gpui::test]` expand + event buka file (klik tunggal = preview, ganda = permanen)
   - AC: project 50.000 file terbuka < 200 ms karena hanya root yang dibaca
   - AC: entri yang di-ignore tetap tampil dengan opacity 50%; symlink keluar root tidak diikuti
   - Depends on: T1
@@ -144,6 +145,10 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T2): `schema_version` lebih baru dari yang didukung = file dianggap tidak valid (default dipakai, file tidak diubah); hook `migrate()` disiapkan untuk versi berikutnya.
 - 2026-10-27 (T2): ketersediaan font dicek di background lewat `all_font_names()`; JetBrains Mono tidak terpasang di mesin ini sehingga fallback Menlo aktif. `tempfile` dipakai hanya sebagai dev-dependency.
 - 2026-10-27 (T2): utilitas `kilat_config::fsutil::atomic_write` (temp di folder yang sama + `sync_all` + `rename`, permission lama dipertahankan) dipakai bersama untuk config dan nanti save file (T7).
+- 2026-10-27 (T3): `.gitignore` diterapkan walau folder bukan repo git (beda dengan default crate `ignore`), ditambah `.git/info/exclude` dan excludes global git user. `.git` dan `.DS_Store` tidak pernah ditampilkan di tree.
+- 2026-10-27 (T3): file tree dirender sendiri (list datar + `uniform_list`), bukan `tree::Tree` gpui-component, karena `TreeState` butuh seluruh item di depan (bertentangan dengan lazy load) dan butuh kontrol opacity/preview.
+- 2026-10-27 (T3): `#[gpui::test]` diaktifkan lewat dev-dependency `gpui-pre` dengan fitur `test-support`, bukan `gpui-kit/test-support`: fitur kit memaksa resolver memilih `gpui-fast 0.1.12` yang mem-pin `taffy =0.15.0` dan bentrok dengan lock `gpui-pre`.
+- 2026-10-27 (T3): nama file baru/rename divalidasi `kilat_workspace::path::validate_file_name` (satu komponen, tanpa `/`/NUL, bukan `.`/`..`); aksi new/rename/delete di tree dijadwalkan bersama T6/T7 (PRD: aksi minimal file tree).
 
 ## Perubahan
 
