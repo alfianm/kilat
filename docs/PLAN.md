@@ -2,7 +2,7 @@
 
 > Sumber kebenaran untuk pekerjaan ini. Baca seluruhnya sebelum mengerjakan task apa pun. Update di iterasi yang sama saat ada keputusan atau perubahan.
 
-Status: in progress (eksekusi otonom)
+Status: v1 selesai dibangun (T1–T15); menunggu G2 (pemakaian harian) dan T5b (ukur scroll di layar aktif)
 Terakhir diupdate: 2026-10-27
 
 ## Goal
@@ -139,7 +139,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: setiap aksi di `keymap::DEFAULT_BINDINGS` terpetakan ke aksi GPUI (test); Cmd+O membuka folder di window baru; Cmd+G `baris[:kolom]`; Cmd+=/Cmd+-/Cmd+0 zoom font editor; Cmd+, membuka `settings.toml`
   - Depends on: T14
   - Selesai: semua 27 aksi default terpetakan (test memastikan); menu bar macOS Kilat/File/Edit/View/Go; Cmd+O lewat dialog folder sistem → window baru; dialog Ke Baris; zoom 8–40 px; test gpui zoom + ke baris + parser `baris:kolom`
-- [ ] **T15. Packaging `.app`, profiling pass, dan verifikasi semua metrik PRD**
+- [x] **T15. Packaging `.app`, profiling pass, dan verifikasi semua metrik PRD**
+  - Selesai: `Kilat.app` lewat cargo-packager 0.11.8 (`[package.metadata.packager]`, ikon petir buatan `script/make-icon.py`, bundle id `dev.alfian.kilat`, ad-hoc codesign, terbukti terbuka lewat `open`); fallback `script/bundle.sh` dipakai CI. Metrik (docs/BASELINE.md, docs/BASELINE_SCROLL.md): `.app` 27,9 MB (< 30), startup median 183–208 ms (run pertama binary yang sudah pernah diluncurkan 237 ms), RSS idle 3 tab 108–127 MB (< 150; footprint 68–70 MB), parse+highlight 10.000 baris 74 ms, buka file 10.000 baris sampai ter-highlight 83 ms (< 100), frame scroll terlama 1,0 ms, latensi ketik terlama 4,4 ms (< 16). Profiling menemukan highlighter gpui-component menunda parse awal 150 ms → diganti highlighter kilat-syntax (lihat log)
   - AC: `.app` < 30 MB; startup < 300 ms; RAM idle sesuai target yang disetujui di G1
   - AC: hasil pengukuran dicatat di `docs/BASELINE.md` dengan tanggal dan commit
   - Depends on: T9, T10, T11, T13, T14
@@ -202,6 +203,10 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T13): hasil find in project dialirkan lewat buffer bersama yang dikuras UI tiap 16 ms selama pencarian (bukan channel yang membangunkan task dari thread walker): update UI ter-batch dan deterministik di scheduler test GPUI. Untuk alasan yang sama watcher file bisa dimatikan lewat `MainWindowInit::watch_files` di test (aktif di app).
 - 2026-10-27 (T13): panel find in project menggantikan isi sidebar (tab EXPLORER/CARI) seperti VS Code; satu baris hasil per baris file (semua kecocokan di baris itu di-highlight), klik menuju kecocokan pertama.
 - 2026-10-27 (T14): `EditorState` tidak mengekspos daftar seleksi, jadi Cmd+D melacak seleksi yang ditambahkannya sendiri per dokumen (reset kalau seleksi aktif bukan salah satunya). Operasi baris (komentar/duplikat/pindah) bekerja pada seleksi aktif saja (multi-cursor sederhana sesuai PRD). Toggle komentar di bahasa tanpa komentar baris (HTML/CSS/Vue/Markdown/Blade) membungkus per baris dengan komentar blok.
+- 2026-10-27 (T15): highlighter editor diganti dari adapter tree-sitter gpui-component ke `KilatHighlighter` (seam publik `InputHighlighter` + `set_highlighter_factory`, ADR-2 tetap: editor tetap `CodeEditor`). Alasan: adapter bawaan menunda parse awal file > 2 ms dengan debounce tetap 150 ms (buka file 10.000 baris ~200 ms sampai berwarna). Highlighter Kilat: file ≤ 64 KB parse inkremental sinkron, file besar parse background tanpa jeda saat dibuka dan debounce 30 ms saat mengetik, query dikompilasi di task pembaca file (`kilat_syntax::prepare`). Efek samping baik: warna editor = golden test (satu engine). Folding dimatikan (bukan scope PRD).
+- 2026-10-27 (T15): profiling menemukan siklus `Rc` task↔state di highlighter yang membuat instance lama tetap mem-parse (2× parse saat buka file); diperbaiki dengan `Weak`.
+- 2026-10-27 (T15): run pertama binary yang baru di-build selalu ~1,1–1,2 dtk (verifikasi code signature macOS untuk binary 28 MB yang belum pernah dijalankan); run berikutnya 183–237 ms. Dicatat sebagai `first_ms` di BASELINE.
+- 2026-10-27 (T15): job `cargo-deny` CI dipindah ke `ubuntu-latest` (action Docker), job utama tetap `macos-14` dan sekarang juga membangun `Kilat.app` lewat `script/bundle.sh` + cek ukuran < 30 MB.
 
 ## Perubahan
 

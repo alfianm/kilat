@@ -20,7 +20,7 @@ use gpui_kit::{
     Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, TestDispatcher,
     VisualTestContext, Window, div, px,
 };
-use kilat_editor::{CodeEditorBackend, EditorBackend, EditorOptions};
+use kilat_editor::{CodeEditorBackend, CursorPosition, EditorBackend, EditorOptions};
 use kilat_syntax::LanguageId;
 
 struct Host {
@@ -63,8 +63,25 @@ fn main() {
         backend: CodeEditorBackend::new(&EditorOptions::default(), window, cx),
     });
     let backend = host.read_with(cx, |host, _| host.backend.clone());
-    cx.update(|window, cx| backend.set_text(&source, LanguageId::Rust, window, cx));
+    // Buka file 10.000 baris: set_text → parse background (tanpa debounce
+    // saat dibuka) → frame pertama yang sudah ber-highlight.
+    let lang = if std::env::var_os("PLAIN").is_some() {
+        LanguageId::PlainText
+    } else {
+        LanguageId::Rust
+    };
+    let opened = Instant::now();
+    cx.update(|window, cx| backend.set_text(&source, lang, window, cx));
+    let set_text = opened.elapsed();
     cx.run_until_parked();
+    let parsed = opened.elapsed();
+    draw_frame(cx);
+    let open_to_highlight = opened.elapsed();
+    println!(
+        "buka + highlight penuh 10.000 baris: {open_to_highlight:?} (siapkan query + set_text {set_text:?}, +parse {:?}, +frame {:?})",
+        parsed - set_text,
+        open_to_highlight - parsed
+    );
 
     // Frame pertama membangun cache layout/shaping; tidak dihitung.
     for _ in 0..3 {
@@ -108,8 +125,59 @@ fn main() {
         "scroll 10.000 baris: {} frame, p50 {p50:?}, p99 {p99:?}, max {max:?}",
         frames.len()
     );
+
+    // Latensi ketik: satu karakter diketik di tengah file 10.000 baris, lalu
+    // satu frame digambar (input → frame siap ditampilkan).
+    cx.update(|window, cx| {
+        backend.focus(window, cx);
+        backend.set_cursor(
+            CursorPosition {
+                line: 5_000,
+                column: 4,
+            },
+            window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    draw_frame(cx);
+    let mut typing = Vec::new();
+    for ch in "let latensi = 42;".chars() {
+        let started = Instant::now();
+        cx.simulate_input(&ch.to_string());
+        draw_frame(cx);
+        typing.push(started.elapsed());
+    }
+    cx.run_until_parked();
+    let typed = cx.update(|_, cx| backend.text(cx));
+    assert!(
+        typed.contains("let latensi = 42;"),
+        "ketikan masuk ke editor"
+    );
+    typing.sort();
+    let typing_max = *typing.last().unwrap();
+    let typing_p50 = typing[typing.len() / 2];
+    println!(
+        "ketik 1 karakter (input + frame): {} sampel, p50 {typing_p50:?}, max {typing_max:?}",
+        typing.len()
+    );
+
+    // Build debug (cargo test biasa) tidak dioptimasi; batas hanya diperiksa
+    // di build release: `script/perf-tests.sh`.
+    if cfg!(debug_assertions) {
+        println!("build debug: batas 16 ms tidak diperiksa");
+        return;
+    }
     assert!(
         max < Duration::from_millis(16),
         "frame terlama {max:?} (p99 {p99:?})"
+    );
+    assert!(
+        typing_max < Duration::from_millis(16),
+        "latensi ketik terlama {typing_max:?}"
+    );
+    assert!(
+        open_to_highlight < Duration::from_millis(100),
+        "buka + highlight {open_to_highlight:?}"
     );
 }

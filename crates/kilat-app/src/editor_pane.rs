@@ -212,6 +212,10 @@ impl EditorPane {
         let task_path = path.clone();
         let load = cx.background_executor().spawn(async move {
             let file = load_file(&task_path, max_bytes)?;
+            // Query dikompilasi di sini (background), bukan saat parse pertama.
+            if let Err(err) = kilat_syntax::prepare(file.language) {
+                tracing::warn!("query {}: {err}", file.language.name());
+            }
             let draft = drafts
                 .and_then(|drafts| drafts.load(&task_path))
                 .filter(|draft| *draft != file.text && !file.large);

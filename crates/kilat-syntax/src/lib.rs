@@ -7,11 +7,12 @@ pub mod language;
 mod scope;
 
 pub use brackets::{BracketPair, Brackets, brackets};
-pub use highlight::{Span, highlight, parse};
+pub use highlight::{Span, SyntaxSnapshot, highlight, parse, prepare};
 pub use language::{
     Language, LanguageId, all as all_languages, by_name, detect, detect_with_first_line,
 };
 pub use scope::{Scope, scope_for_capture};
+pub use tree_sitter::{InputEdit, Point};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyntaxError {

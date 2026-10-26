@@ -19,6 +19,8 @@ cargo test --release -p kilat-editor --test scroll_frame | tee "$TMP/scroll.log"
 HIGHLIGHT="$(sed -nE 's/.*parse \+ highlight 10.000 baris: (.*)/\1/p' "$TMP/syntax.log" | head -1)"
 SCROLL="$(sed -nE 's/^scroll 10.000 baris: (.*)/\1/p' "$TMP/scroll.log" | head -1)"
 VIEW="$(sed -nE 's/^window (.*) per frame/\1/p' "$TMP/scroll.log" | head -1)"
+OPEN="$(sed -nE 's/^buka \+ highlight penuh 10.000 baris: (.*)/\1/p' "$TMP/scroll.log" | head -1)"
+TYPING="$(sed -nE 's/^ketik 1 karakter \(input \+ frame\): (.*)/\1/p' "$TMP/scroll.log" | head -1)"
 
 OUT="docs/BASELINE_SCROLL.md"
 if [[ ! -f "$OUT" ]]; then
@@ -39,5 +41,5 @@ MD
 fi
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo uncommitted)"
 if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then COMMIT="${COMMIT}+dirty"; fi
-echo "| $(date '+%Y-%m-%d %H:%M') | $COMMIT | perf-tests (headless) | highlight ${HIGHLIGHT:-n/a}; scroll ${SCROLL:-n/a} (${VIEW:-n/a}) |" >>"$OUT"
-echo "highlight=${HIGHLIGHT:-n/a} scroll=${SCROLL:-n/a}"
+echo "| $(date '+%Y-%m-%d %H:%M') | $COMMIT | perf-tests (headless) | highlight ${HIGHLIGHT:-n/a}; scroll ${SCROLL:-n/a} (${VIEW:-n/a}); ketik ${TYPING:-n/a}; buka+highlight ${OPEN:-n/a} |" >>"$OUT"
+echo "highlight=${HIGHLIGHT:-n/a} scroll=${SCROLL:-n/a} typing=${TYPING:-n/a} open=${OPEN:-n/a}"

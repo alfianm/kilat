@@ -341,3 +341,52 @@ fn every_language_detects_from_fixture_names() {
     assert_eq!(by_name("sh").map(|l| l.id), Some(LanguageId::Shell));
     assert_eq!(by_name("js").map(|l| l.id), Some(LanguageId::JavaScript));
 }
+
+/// Highlight per rentang dari snapshot = potongan highlight penuh, dan parse
+/// inkremental setelah edit menghasilkan warna yang sama dengan parse baru.
+#[test]
+fn snapshot_range_matches_full_highlight_and_incremental_parse() {
+    let source = fs::read_to_string(fixtures_dir().join("rust/sample.rs")).unwrap();
+    let full = highlight(LanguageId::Rust, &source).unwrap();
+    let snapshot = SyntaxSnapshot::parse(LanguageId::Rust, &source, None).unwrap();
+    let window = 120..400;
+    let partial = snapshot.highlight_range(&source, window.clone());
+    let expected: Vec<_> = full
+        .iter()
+        .filter(|span| span.range.start < window.end && span.range.end > window.start)
+        .map(|span| {
+            (
+                span.range.start.max(window.start)..span.range.end.min(window.end),
+                span.capture.clone(),
+            )
+        })
+        .collect();
+    let got: Vec<_> = partial
+        .iter()
+        .map(|span| (span.range.clone(), span.capture.clone()))
+        .collect();
+    assert_eq!(got, expected);
+
+    // Sisipkan teks lalu parse inkremental.
+    let insert_at = source.find("fn main").unwrap();
+    let inserted = "fn baru() {}\n";
+    let mut edited = source.clone();
+    edited.insert_str(insert_at, inserted);
+    let mut previous = snapshot.clone();
+    let row = source[..insert_at].matches('\n').count();
+    previous.edit(&InputEdit {
+        start_byte: insert_at,
+        old_end_byte: insert_at,
+        new_end_byte: insert_at + inserted.len(),
+        start_position: Point::new(row, 0),
+        old_end_position: Point::new(row, 0),
+        new_end_position: Point::new(row + 1, 0),
+    });
+    let incremental = SyntaxSnapshot::parse(LanguageId::Rust, &edited, Some(&previous)).unwrap();
+    let fresh = SyntaxSnapshot::parse(LanguageId::Rust, &edited, None).unwrap();
+    let all = 0..edited.len();
+    assert_eq!(
+        incremental.highlight_range(&edited, all.clone()),
+        fresh.highlight_range(&edited, all)
+    );
+}

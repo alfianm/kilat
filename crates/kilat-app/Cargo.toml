@@ -33,3 +33,21 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.packager]
+product-name = "Kilat"
+identifier = "dev.alfian.kilat"
+version = "0.1.0"
+description = "Code editor ringan berbasis GPUI"
+category = "DeveloperTool"
+copyright = "Copyright (c) 2026 Alfian Maulana"
+formats = ["app"]
+before-packaging-command = "cargo build --release -p kilat-app"
+binaries-dir = "../../target/release"
+out-dir = "../../target/release/bundle/macos"
+binaries = [{ path = "kilat", main = true }]
+icons = ["assets/AppIcon.icns"]
+
+[package.metadata.packager.macos]
+minimum-system-version = "14.0"
+signing-identity = "-"

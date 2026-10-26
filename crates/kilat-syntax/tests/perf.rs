@@ -57,3 +57,25 @@ fn brackets_10k_lines_under_100ms() {
         "brackets 10.000 baris: {best:?}"
     );
 }
+
+/// Rincian waktu parse snapshot (dokumen utama + lapisan injection).
+#[test]
+fn snapshot_parse_breakdown() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/sample-project/core/src/big.rs");
+    let source = fs::read_to_string(&path).unwrap();
+    kilat_syntax::SyntaxSnapshot::parse(LanguageId::Rust, "fn w() {}", None).unwrap();
+    let mut best_snapshot = Duration::MAX;
+    let mut best_plain = Duration::MAX;
+    for _ in 0..3 {
+        let started = Instant::now();
+        let snapshot =
+            kilat_syntax::SyntaxSnapshot::parse(LanguageId::Rust, &source, None).unwrap();
+        best_snapshot = best_snapshot.min(started.elapsed());
+        let started = Instant::now();
+        kilat_syntax::parse(LanguageId::Rust, &source).unwrap();
+        best_plain = best_plain.min(started.elapsed());
+        drop(snapshot);
+    }
+    println!("snapshot (utama + injection): {best_snapshot:?}, tree utama saja: {best_plain:?}");
+}

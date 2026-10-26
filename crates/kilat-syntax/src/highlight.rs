@@ -41,6 +41,7 @@ pub(crate) struct Config {
 }
 
 /// Satu tree hasil parse: dokumen utama atau satu lapisan injection.
+#[derive(Clone)]
 pub(crate) struct Layer {
     pub(crate) language: LanguageId,
     pub(crate) config: Arc<Config>,
@@ -105,16 +106,26 @@ pub(crate) fn config(id: LanguageId) -> Result<Arc<Config>, SyntaxError> {
     Ok(config)
 }
 
+/// Kompilasi query bahasa `id` lebih awal (mis. di thread pembaca file)
+/// supaya parse pertama tidak menanggung biaya kompilasi.
+pub fn prepare(id: LanguageId) -> Result<(), SyntaxError> {
+    if id.language().has_grammar() {
+        config(id)?;
+    }
+    Ok(())
+}
+
 /// Parse penuh `source` dengan grammar bahasa `id`.
 pub fn parse(id: LanguageId, source: &str) -> Result<Tree, SyntaxError> {
     let config = config(id)?;
-    parse_with(&config.grammar, source, &[])
+    parse_with(&config.grammar, source, &[], None)
 }
 
 fn parse_with(
     grammar: &tree_sitter::Language,
     source: &str,
     ranges: &[tree_sitter::Range],
+    old_tree: Option<&Tree>,
 ) -> Result<Tree, SyntaxError> {
     let mut parser = Parser::new();
     parser
@@ -126,15 +137,25 @@ fn parse_with(
             .map_err(|err| SyntaxError::Parse(err.to_string()))?;
     }
     parser
-        .parse(source, None)
+        .parse(source, old_tree)
         .ok_or_else(|| SyntaxError::Parse("parser berhenti tanpa tree".into()))
 }
 
 /// Parse `source` beserta semua lapisan injection (pre-order: induk sebelum
 /// anak-anaknya).
 pub(crate) fn parse_layers(id: LanguageId, source: &str) -> Result<Vec<Layer>, SyntaxError> {
+    parse_layers_with(id, source, None)
+}
+
+/// Seperti [`parse_layers`], dengan tree lama (sudah di-`edit`) untuk parse
+/// inkremental dokumen utama.
+pub(crate) fn parse_layers_with(
+    id: LanguageId,
+    source: &str,
+    old_tree: Option<&Tree>,
+) -> Result<Vec<Layer>, SyntaxError> {
     let config = config(id)?;
-    let tree = parse_with(&config.grammar, source, &[])?;
+    let tree = parse_with(&config.grammar, source, &[], old_tree)?;
     let mut layers = Vec::new();
     push_layers(id, config, tree, source, 0, &mut layers);
     Ok(layers)
@@ -162,7 +183,7 @@ fn push_layers(
         let Ok(child) = config_for_injection(child_language) else {
             continue;
         };
-        let Ok(child_tree) = parse_with(&child.grammar, source, &ranges) else {
+        let Ok(child_tree) = parse_with(&child.grammar, source, &ranges, None) else {
             continue;
         };
         push_layers(child_language, child, child_tree, source, depth + 1, out);
@@ -189,7 +210,21 @@ pub fn highlight(id: LanguageId, source: &str) -> Result<Vec<Span>, SyntaxError>
 
 /// Capture mentah satu lapisan dalam urutan prioritas (belakangan menimpa).
 fn collect_layer(id: LanguageId, config: &Config, tree: &Tree, source: &str, out: &mut Vec<Span>) {
+    collect_layer_in(id, config, tree, source, None, out);
+}
+
+fn collect_layer_in(
+    id: LanguageId,
+    config: &Config,
+    tree: &Tree,
+    source: &str,
+    range: Option<Range<usize>>,
+    out: &mut Vec<Span>,
+) {
     let mut cursor = QueryCursor::new();
+    if let Some(range) = range {
+        cursor.set_byte_range(range);
+    }
     let mut matches = cursor.matches(&config.highlights, tree.root_node(), source.as_bytes());
     let mut last: Option<Span> = None;
     while let Some(m) = matches.next() {
@@ -296,12 +331,20 @@ fn injection_layers(
 /// Ubah capture bertumpuk menjadi span datar: capture belakangan menimpa
 /// byte yang ia tutupi.
 fn flatten(len: usize, captures: Vec<Span>) -> Vec<Span> {
+    flatten_range(0..len, captures)
+}
+
+/// [`flatten`] terbatas pada `window` (koordinat dokumen).
+fn flatten_range(window: Range<usize>, captures: Vec<Span>) -> Vec<Span> {
     const NONE: u32 = u32::MAX;
+    let base = window.start;
+    let len = window.end.saturating_sub(base);
     let mut owner = vec![NONE; len];
     for (index, span) in captures.iter().enumerate() {
-        let end = span.range.end.min(len);
-        if span.range.start < end {
-            owner[span.range.start..end].fill(index as u32);
+        let start = span.range.start.max(base) - base;
+        let end = span.range.end.min(window.end).saturating_sub(base);
+        if start < end {
+            owner[start..end].fill(index as u32);
         }
     }
 
@@ -316,7 +359,7 @@ fn flatten(len: usize, captures: Vec<Span>) -> Vec<Span> {
         if current != NONE {
             let source = &captures[current as usize];
             spans.push(Span {
-                range: start..end,
+                range: base + start..base + end,
                 capture: source.capture.clone(),
                 scope: source.scope,
                 language: source.language,
@@ -325,4 +368,64 @@ fn flatten(len: usize, captures: Vec<Span>) -> Vec<Span> {
         start = end;
     }
     spans
+}
+
+/// Hasil parse satu dokumen (tree utama + lapisan injection) yang bisa
+/// disimpan, di-`edit` mengikuti ketikan, dan dipakai untuk highlight
+/// rentang yang terlihat saja. Dipakai highlighter editor.
+#[derive(Clone)]
+pub struct SyntaxSnapshot {
+    language: LanguageId,
+    layers: Vec<Layer>,
+}
+
+impl SyntaxSnapshot {
+    /// Parse `source`. Kalau `previous` diberikan (dan sudah di-`edit` sesuai
+    /// perubahan), tree utamanya dipakai untuk parse inkremental.
+    pub fn parse(
+        id: LanguageId,
+        source: &str,
+        previous: Option<&SyntaxSnapshot>,
+    ) -> Result<Self, SyntaxError> {
+        let old_tree = previous
+            .filter(|previous| previous.language == id)
+            .and_then(|previous| previous.layers.first())
+            .map(|layer| &layer.tree);
+        Ok(Self {
+            language: id,
+            layers: parse_layers_with(id, source, old_tree)?,
+        })
+    }
+
+    pub fn language(&self) -> LanguageId {
+        self.language
+    }
+
+    /// Geser semua tree mengikuti satu edit teks (sebelum parse ulang).
+    pub fn edit(&mut self, edit: &tree_sitter::InputEdit) {
+        for layer in &mut self.layers {
+            layer.tree.edit(edit);
+        }
+    }
+
+    /// Span datar untuk `range` saja (urutan prioritas sama dengan
+    /// [`highlight`]). `source` = teks dokumen saat ini.
+    pub fn highlight_range(&self, source: &str, range: Range<usize>) -> Vec<Span> {
+        let range = range.start.min(source.len())..range.end.min(source.len());
+        if range.is_empty() {
+            return Vec::new();
+        }
+        let mut captures = Vec::new();
+        for layer in &self.layers {
+            collect_layer_in(
+                layer.language,
+                &layer.config,
+                &layer.tree,
+                source,
+                Some(range.clone()),
+                &mut captures,
+            );
+        }
+        flatten_range(range, captures)
+    }
 }

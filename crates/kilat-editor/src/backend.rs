@@ -144,6 +144,11 @@ impl CodeEditorBackend {
                     hard_tabs: !options.insert_spaces,
                 })
                 .soft_wrap(options.soft_wrap)
+                .folding(false)
+        });
+        state.update(cx, |state, cx| {
+            // Highlight memakai engine kilat-syntax (lihat `highlighter.rs`).
+            state.set_highlighter_factory(crate::highlighter_factory(), cx);
         });
         let decorations = state.update(cx, |state, cx| {
             [

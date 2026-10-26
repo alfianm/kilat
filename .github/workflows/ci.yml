@@ -48,9 +48,23 @@ jobs:
           echo "binary: $((size_kb / 1024)) MB"
           test "$size_kb" -lt $((30 * 1024))
 
+      - name: Bundle Kilat.app (< 30 MB)
+        run: |
+          script/bundle.sh --no-build
+          size_kb=$(du -sk target/release/bundle/macos/Kilat.app | cut -f1)
+          echo "Kilat.app: $((size_kb / 1024)) MB"
+          test "$size_kb" -lt $((30 * 1024))
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kilat.app
+          path: target/release/bundle/macos/Kilat.app
+
   deny:
     name: cargo-deny
-    runs-on: macos-14
+    # Action berbasis Docker: hanya jalan di runner Linux. Graph tetap
+    # dievaluasi untuk target aarch64-apple-darwin (lihat deny.toml).
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
