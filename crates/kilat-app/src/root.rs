@@ -2,6 +2,7 @@
 
 use std::{
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -9,16 +10,18 @@ use anyhow::Result;
 use gpui_kit::component::{
     ActiveTheme as _, h_resizable, resizable_panel, status_bar::StatusBar, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use kilat_config::{ConfigDir, DraftStore, Settings};
 use kilat_editor::EditorOptions;
-use kilat_workspace::{Workspace, WorkspaceWatcher};
+use kilat_workspace::{FileIndex, Workspace, WorkspaceWatcher};
 
 use crate::{
-    CloseTab, Find, FindReplace, NewFile, NextTab, PreviousTab, ReopenClosedTab, Save, SaveAll,
-    ToggleSidebar,
+    CloseTab, Find, FindReplace, NewFile, NextTab, PreviousTab, QuickOpenFile, ReopenClosedTab,
+    Save, SaveAll, ToggleSidebar,
     editor_pane::{EditorPane, EditorPaneEvent, PaneConfig, display_path},
     file_tree::{FileTreeEvent, FileTreeView},
+    quick_open::{QuickOpen, QuickOpenEvent},
 };
 
 const SIDEBAR_WIDTH: f32 = 240.;
@@ -59,6 +62,15 @@ pub struct KilatWindow {
     /// Fokus root: menerima keybinding global saat tidak ada editor aktif.
     focus_handle: FocusHandle,
     _watcher: Option<WorkspaceWatcher>,
+    /// Index nama file untuk Cmd+P; `None` selama dibangun.
+    file_index: Option<Arc<FileIndex>>,
+    /// File dibuat/dihapus sejak index dibangun: bangun ulang saat Cmd+P.
+    index_stale: bool,
+    index_task: Option<Task<()>>,
+    quick_open: Option<Entity<QuickOpen>>,
+    quick_open_visible: bool,
+    _quick_open_subscription: Option<Subscription>,
+    respect_gitignore: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -139,6 +151,11 @@ impl KilatWindow {
             .and_then(|workspace| Self::watch_workspace(workspace, window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        // Bangun index quick open di background segera setelah window ada.
+        let index_root = init.workspace.as_ref().map(|ws| ws.root().to_path_buf());
+        if let Some(root) = index_root.clone() {
+            cx.defer_in(window, move |this, _, cx| this.rebuild_index(root, cx));
+        }
         Self {
             workspace: init.workspace,
             file_tree,
@@ -146,6 +163,13 @@ impl KilatWindow {
             sidebar_open: true,
             focus_handle,
             _watcher: watcher,
+            file_index: None,
+            index_stale: false,
+            index_task: None,
+            quick_open: None,
+            quick_open_visible: false,
+            _quick_open_subscription: None,
+            respect_gitignore: init.settings.files.respect_gitignore,
             _subscriptions: subscriptions,
         }
     }
@@ -177,8 +201,103 @@ impl KilatWindow {
         Some(watcher)
     }
 
+    /// Bangun index nama file di background.
+    fn rebuild_index(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let respect_gitignore = self.respect_gitignore;
+        self.index_stale = false;
+        let build = cx.background_executor().spawn(async move {
+            let started = std::time::Instant::now();
+            let index = FileIndex::build(&root, respect_gitignore);
+            (index, started.elapsed())
+        });
+        self.index_task = Some(cx.spawn(async move |this, cx| {
+            let (index, elapsed) = build.await;
+            tracing::info!(
+                files = index.len(),
+                truncated = index.truncated,
+                index_ms = elapsed.as_millis(),
+                "index quick open siap"
+            );
+            let index = Arc::new(index);
+            let _ = this.update(cx, |this, cx| {
+                this.file_index = Some(index.clone());
+                if let Some(quick_open) = &this.quick_open {
+                    quick_open.update(cx, |quick_open, cx| quick_open.set_index(index, cx));
+                }
+            });
+        }));
+    }
+
+    fn quick_open_file(&mut self, _: &QuickOpenFile, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.workspace.as_ref().map(|ws| ws.root().to_path_buf()) else {
+            return;
+        };
+        if self.index_stale {
+            self.rebuild_index(root, cx);
+        }
+        let quick_open = match &self.quick_open {
+            Some(quick_open) => quick_open.clone(),
+            None => {
+                let quick_open = cx.new(|cx| QuickOpen::new(window, cx));
+                self._quick_open_subscription =
+                    Some(cx.subscribe_in(&quick_open, window, Self::on_quick_open_event));
+                self.quick_open = Some(quick_open.clone());
+                quick_open
+            }
+        };
+        let index = self.file_index.clone();
+        quick_open.update(cx, |quick_open, cx| {
+            if let Some(index) = index {
+                quick_open.set_index(index, cx);
+            }
+            quick_open.show(window, cx);
+        });
+        self.quick_open_visible = true;
+        cx.notify();
+    }
+
+    fn on_quick_open_event(
+        &mut self,
+        _: &Entity<QuickOpen>,
+        event: &QuickOpenEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.quick_open_visible = false;
+        match event {
+            QuickOpenEvent::Open(path) => {
+                let path = path.clone();
+                self.editor_pane
+                    .update(cx, |pane, cx| pane.open(path, true, window, cx));
+            }
+            QuickOpenEvent::Dismissed => {
+                let has_doc = self.editor_pane.read(cx).active_document().is_some();
+                if has_doc {
+                    self.editor_pane
+                        .update(cx, |pane, cx| pane.focus_active(window, cx));
+                } else {
+                    window.focus(&self.focus_handle, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// File dibuat/dihapus → index quick open basi.
+    fn mark_index_stale(&mut self, paths: &[PathBuf]) {
+        let (Some(index), Some(workspace)) = (&self.file_index, &self.workspace) else {
+            return;
+        };
+        let stale = paths.iter().any(|path| {
+            let relative = workspace.relative(path).to_string_lossy().into_owned();
+            index.contains(&relative) != path.is_file()
+        });
+        self.index_stale |= stale;
+    }
+
     fn on_disk_change(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         tracing::debug!(count = paths.len(), "perubahan di disk");
+        self.mark_index_stale(paths);
         self.file_tree
             .update(cx, |tree, cx| tree.on_disk_change(paths, cx));
         self.editor_pane
@@ -359,12 +478,14 @@ impl Render for KilatWindow {
 
         v_flex()
             .id("kilat-root")
+            .relative()
             .key_context("KilatWindow")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::reopen_closed_tab))
             .on_action(cx.listener(Self::new_file))
+            .on_action(cx.listener(Self::quick_open_file))
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::find_replace))
             .on_action(cx.listener(Self::save))
@@ -388,6 +509,21 @@ impl Render for KilatWindow {
                 ),
             )
             .child(StatusBar::new().left(status_left).right(status_right))
+            .when_some(
+                self.quick_open.clone().filter(|_| self.quick_open_visible),
+                |root, quick_open| {
+                    root.child(
+                        div()
+                            .absolute()
+                            .top(px(56.))
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .child(quick_open),
+                    )
+                },
+            )
     }
 }
 
@@ -753,5 +889,75 @@ mod tests {
             elapsed < std::time::Duration::from_millis(200),
             "{elapsed:?}"
         );
+    }
+
+    /// AC T12: Cmd+P, ketik `usrctrl`, `UserController.php` di 5 teratas,
+    /// Enter membukanya; panah memindah pilihan; Esc menutup.
+    #[gpui_kit::test]
+    fn cmd_p_quick_open_finds_user_controller(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            crate::quick_open::bind_keys(cx);
+            crate::keymap::bind(&Keymap::default(), cx);
+        });
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/sample-project");
+        let workspace = Workspace::open(&fixture, true).unwrap();
+        let (root, vcx) = open_kilat(
+            cx,
+            MainWindowInit {
+                workspace: Some(workspace),
+                files: Vec::new(),
+                settings: Settings::default(),
+                drafts: None,
+                config_dir: None,
+                started: Instant::now(),
+            },
+        );
+        vcx.run_until_parked();
+        assert!(
+            root.read_with(vcx, |root, _| root.file_index.is_some()),
+            "index dibangun"
+        );
+
+        vcx.simulate_keystrokes("cmd-p");
+        vcx.run_until_parked();
+        vcx.simulate_input("usrctrl");
+        vcx.run_until_parked();
+        let quick_open = root.read_with(vcx, |root, _| root.quick_open.clone().unwrap());
+        let top: Vec<String> = quick_open.read_with(vcx, |qo, _| {
+            qo.results()
+                .iter()
+                .take(5)
+                .map(|m| m.path.clone())
+                .collect()
+        });
+        assert!(
+            top.iter().any(|path| path.ends_with("UserController.php")),
+            "{top:?}"
+        );
+
+        vcx.simulate_keystrokes("down");
+        vcx.simulate_keystrokes("up");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        let opened = root.read_with(vcx, |root, cx| {
+            root.editor_pane
+                .read(cx)
+                .active_document()
+                .map(|doc| doc.path.clone())
+        });
+        assert!(
+            opened.is_some_and(|path| path.ends_with("UserController.php")),
+            "file terbuka"
+        );
+        assert!(!root.read_with(vcx, |root, _| root.quick_open_visible));
+
+        vcx.simulate_keystrokes("cmd-p");
+        vcx.run_until_parked();
+        assert!(root.read_with(vcx, |root, _| root.quick_open_visible));
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert!(!root.read_with(vcx, |root, _| root.quick_open_visible));
     }
 }

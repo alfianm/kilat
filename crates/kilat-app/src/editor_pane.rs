@@ -878,6 +878,13 @@ impl EditorPane {
         }
     }
 
+    /// Fokus ke editor tab aktif.
+    pub fn focus_active(&self, window: &mut Window, cx: &mut App) {
+        if let Some(doc) = self.active_document() {
+            doc.backend.focus(window, cx);
+        }
+    }
+
     /// Buka find bar untuk tab aktif (Cmd+F, atau Cmd+Alt+F dengan kolom ganti).
     pub fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(backend) = self.active_document().map(|doc| doc.backend.clone()) else {

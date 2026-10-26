@@ -2,6 +2,7 @@
 //! menghormati `.gitignore`, dan normalisasi path.
 
 mod ignore_rules;
+mod index;
 mod ops;
 pub mod path;
 mod tree;
@@ -14,6 +15,7 @@ use std::{
 };
 
 pub use ignore_rules::IgnoreRules;
+pub use index::{FileIndex, IndexMatch, MAX_INDEXED};
 pub use tree::{Entry, EntryKind, FileTree, Row, list_dir};
 pub use watch::{DEBOUNCE as WATCH_DEBOUNCE, WorkspaceWatcher, watch};
 

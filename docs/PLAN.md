@@ -121,7 +121,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
 - [ ] **G2. Gate: Kilat dipakai 10 hari kerja berturut-turut tanpa balik ke VS Code untuk edit biasa**
   - Menunggu pemakaian harian oleh Alfian (tidak bisa dikerjakan oleh agen). Eksekusi otonom lanjut ke T12.
   - Depends on: T6, T9, T10, T11
-- [ ] **T12. Quick open (Cmd+P) dengan index background + fuzzy `nucleo`**
+- [x] **T12. Quick open (Cmd+P) dengan index background + fuzzy `nucleo`**
+  - Selesai: `FileIndex` (walker paralel `ignore`, menghormati `.gitignore`, `.git` dilewati, batas 500.000 file) dibangun di background saat workspace dibuka: 50.000 file 107 ms, pencarian 22 ms; fuzzy `nucleo-matcher` dengan bonus path + smart case; overlay Cmd+P (panah/Ctrl+N/P, Enter, Esc); index ditandai basi dari event watcher dan dibangun ulang saat Cmd+P. Test: `usrctrl` → `UserController.php` peringkat 1, alur Cmd+P lewat keymap sungguhan
   - AC: index 50.000 nama file < 1 s di background, UI tidak freeze
   - AC: query `usrctrl` menemukan `UserController.php` di 5 hasil teratas
   - Depends on: T3
@@ -191,6 +192,7 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T10): panel Search bawaan `EditorState` tidak punya toggle regex, jadi find bar ditulis sendiri. gpui-component mengikat Cmd+F (Search) dan Cmd+Shift+F (Replace) di konteks `Input`; binding Kilat untuk find/replace/find_in_project didaftarkan ulang di konteks `Input` supaya menang (binding belakangan menang pada kedalaman konteks yang sama).
 - 2026-10-27 (T11): `notify` 8.2.1 (hanya fitur `macos_fsevent`) dan `async-channel` 2.5.0 sudah ada di graph dependency GPUI, jadi tidak menambah crate baru. Hanya root workspace yang dipantau; file yang dibuka dari luar workspace (argumen CLI) tidak di-reload otomatis, tetapi konflik tetap tertangkap saat save (cek mtime).
 - 2026-10-27 (T11): "Pertahankan" tidak memperbarui mtime yang tercatat, sehingga Cmd+S berikutnya tetap menampilkan prompt Timpa/Batal (tidak menimpa diam-diam).
+- 2026-10-27 (T12): memakai `nucleo-matcher` 0.3.1 (inti crate `nucleo`) langsung, bukan `nucleo` 0.5, karena `nucleo` membawa thread pool sendiri; pencarian dijalankan di background executor GPUI per ketikan. File yang di-ignore tidak masuk index quick open (seperti `search.exclude` VS Code), walau tetap terlihat redup di sidebar.
 
 ## Perubahan
 

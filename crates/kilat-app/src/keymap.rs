@@ -7,8 +7,8 @@ use gpui_kit::*;
 use kilat_config::Keymap;
 
 use crate::{
-    CloseTab, Find, FindReplace, NewFile, NextTab, PreviousTab, Quit, ReopenClosedTab, Save,
-    SaveAll, ToggleSidebar,
+    CloseTab, Find, FindReplace, NewFile, NextTab, PreviousTab, QuickOpenFile, Quit,
+    ReopenClosedTab, Save, SaveAll, ToggleSidebar,
 };
 
 /// Aksi GPUI untuk nama aksi di keymap. `None` untuk aksi yang belum
@@ -22,6 +22,7 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
         "next_tab" => Box::new(NextTab),
         "previous_tab" => Box::new(PreviousTab),
         "new_file" => Box::new(NewFile),
+        "quick_open" => Box::new(QuickOpenFile),
         "find" => Box::new(Find),
         "replace" => Box::new(FindReplace),
         "save" => Box::new(Save),
@@ -107,6 +108,7 @@ mod tests {
             "next_tab",
             "previous_tab",
             "new_file",
+            "quick_open",
             "find",
             "replace",
             "save",
