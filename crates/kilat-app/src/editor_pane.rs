@@ -6,13 +6,15 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, button::Button, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use kilat_config::DraftStore;
 use kilat_editor::{
-    CodeEditorBackend, Decoration, DecorationLayer, EditorBackend, EditorOptions, LoadedFile,
-    SaveError, load_file, save_file,
+    CodeEditorBackend, CursorPosition, Decoration, DecorationLayer, EditorBackend, EditorOptions,
+    LoadedFile, SaveError, disk_mtime, load_file, save_file,
 };
 use kilat_syntax::Brackets;
 
@@ -42,6 +44,11 @@ pub struct Document {
     version: u64,
     /// Isi dipulihkan dari draft sesi sebelumnya.
     pub restored_draft: bool,
+    /// File di disk berubah (atau dihapus) saat buffer dirty: tampilkan
+    /// banner Muat ulang / Pertahankan.
+    pub disk_conflict: Option<DiskChange>,
+    /// Sedang ditulis oleh Kilat; event watcher untuk file ini diabaikan.
+    saving: bool,
     draft_task: Option<Task<()>>,
     /// Pasangan kurung terakhir yang dihitung (untuk warna dan kursor).
     brackets: Option<Arc<Brackets>>,
@@ -75,6 +82,12 @@ const TAB_HEIGHT: f32 = 32.;
 pub enum EditorPaneEvent {
     /// Dokumen aktif berganti (atau ditutup semua).
     ActiveChanged(Option<PathBuf>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiskChange {
+    Modified,
+    Deleted,
 }
 
 /// Konfigurasi pane dari `settings.toml`.
@@ -277,6 +290,8 @@ impl EditorPane {
             disk_mtime: file.disk_mtime,
             version: 0,
             restored_draft,
+            disk_conflict: None,
+            saving: false,
             draft_task: None,
             brackets: None,
             bracket_task: None,
@@ -552,6 +567,115 @@ impl EditorPane {
         backend.set_decorations(DecorationLayer::BracketMatch, &decorations, cx);
     }
 
+    /// File di disk berubah (dari watcher). Buffer bersih dimuat ulang;
+    /// buffer dirty mendapat banner konflik.
+    pub fn on_disk_change(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for ix in 0..self.documents.len() {
+            let doc = &self.documents[ix];
+            if doc.saving || !paths.contains(&doc.path) {
+                continue;
+            }
+            let current = disk_mtime(&doc.path);
+            if current.is_some() && current == doc.disk_mtime {
+                continue;
+            }
+            let change = if current.is_none() {
+                DiskChange::Deleted
+            } else {
+                DiskChange::Modified
+            };
+            if doc.dirty || change == DiskChange::Deleted {
+                tracing::info!(path = %doc.path.display(), ?change, "file berubah di disk, buffer dirty");
+                self.documents[ix].disk_conflict = Some(change);
+                cx.notify();
+            } else {
+                let id = doc.id;
+                self.reload_from_disk(id, window, cx);
+            }
+        }
+    }
+
+    /// Jawaban banner konflik: `reload = true` membuang perubahan lokal.
+    pub fn resolve_disk_conflict(
+        &mut self,
+        reload: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ix) = self.active else {
+            return;
+        };
+        let Some(change) = self.documents[ix].disk_conflict.take() else {
+            return;
+        };
+        if reload && change == DiskChange::Modified {
+            let id = self.documents[ix].id;
+            let path = self.documents[ix].path.clone();
+            self.discard_draft(&path, cx);
+            self.reload_from_disk(id, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Baca ulang isi dokumen `id` dari disk (background), pertahankan posisi
+    /// kursor sebisanya.
+    fn reload_from_disk(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.index_of_id(id) else {
+            return;
+        };
+        let path = self.documents[ix].path.clone();
+        let max_bytes = self.max_highlight_bytes;
+        let started = Instant::now();
+        let load = cx
+            .background_executor()
+            .spawn(async move { load_file(&path, max_bytes) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = load.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(ix) = this.index_of_id(id) else {
+                    return;
+                };
+                match result {
+                    Ok(file) => {
+                        let doc = &mut this.documents[ix];
+                        let cursor = doc.backend.cursor(cx);
+                        doc.backend.set_text(&file.text, doc.language, window, cx);
+                        doc.backend.set_cursor(
+                            CursorPosition {
+                                line: cursor.line,
+                                column: cursor.column,
+                            },
+                            window,
+                            cx,
+                        );
+                        doc.disk_mtime = file.disk_mtime;
+                        doc.dirty = false;
+                        doc.disk_conflict = None;
+                        doc.version += 1;
+                        doc.draft_task = None;
+                        tracing::info!(
+                            path = %file.path.display(),
+                            reload_ms = started.elapsed().as_millis(),
+                            "dimuat ulang dari disk"
+                        );
+                        this.schedule_brackets(id, Duration::ZERO, cx);
+                        if this.active == Some(ix) && this.find_visible {
+                            this.sync_find_bar(cx);
+                        }
+                        cx.notify();
+                    }
+                    Err(err) => tracing::warn!("gagal memuat ulang: {err}"),
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Tema berganti: warnai ulang kurung semua dokumen.
     pub fn refresh_theme(&mut self, cx: &mut Context<Self>) {
         for ix in 0..self.documents.len() {
@@ -678,6 +802,7 @@ impl EditorPane {
         let text = doc.backend.text(cx);
         let version = doc.version;
         let expected = if force { None } else { doc.disk_mtime };
+        self.documents[ix].saving = true;
         let task_path = path.clone();
         let write = cx
             .background_executor()
@@ -703,11 +828,13 @@ impl EditorPane {
         let Some(ix) = self.index_of(path) else {
             return;
         };
+        self.documents[ix].saving = false;
         match result {
             Ok(mtime) => {
                 let doc = &mut self.documents[ix];
                 doc.disk_mtime = mtime;
                 doc.restored_draft = false;
+                doc.disk_conflict = None;
                 if doc.version == version {
                     doc.dirty = false;
                     doc.draft_task = None;
@@ -863,6 +990,10 @@ impl EditorPane {
 impl Render for EditorPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = (!self.documents.is_empty()).then(|| self.render_tabs(cx));
+        let conflict = self
+            .active_document()
+            .and_then(|doc| doc.disk_conflict)
+            .map(|change| conflict_banner(change, cx));
         let theme = cx.theme();
         let font_family = theme.mono_font_family.clone();
         let font_size = theme.mono_font_size;
@@ -882,6 +1013,7 @@ impl Render for EditorPane {
             .when_some(self.error.clone(), |pane, error| {
                 pane.child(banner(error, theme.danger, theme.danger_foreground))
             })
+            .children(conflict)
             .when(doc.is_some_and(|doc| doc.restored_draft), |pane| {
                 pane.child(banner(
                     "Perubahan yang belum disimpan dipulihkan dari draft. Cmd+S untuk menyimpan."
@@ -1007,6 +1139,50 @@ impl EditorPane {
                     }))
             }))
     }
+}
+
+fn conflict_banner(change: DiskChange, cx: &Context<EditorPane>) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (text, can_reload): (SharedString, bool) = match change {
+        DiskChange::Modified => (
+            "File berubah di disk, sedangkan ada perubahan yang belum disimpan.".into(),
+            true,
+        ),
+        DiskChange::Deleted => (
+            "File dihapus atau dipindah di disk. Cmd+S akan membuatnya kembali.".into(),
+            false,
+        ),
+    };
+    h_flex()
+        .id("disk-conflict")
+        .w_full()
+        .px_3()
+        .py_1()
+        .gap_2()
+        .text_sm()
+        .bg(theme.warning)
+        .text_color(theme.warning_foreground)
+        .child(div().flex_1().child(text))
+        .when(can_reload, |bar| {
+            bar.child(
+                Button::new("disk-reload")
+                    .xsmall()
+                    .label("Muat ulang")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.resolve_disk_conflict(true, window, cx)
+                    })),
+            )
+        })
+        .child(
+            Button::new("disk-keep")
+                .xsmall()
+                .label("Pertahankan")
+                .on_click(
+                    cx.listener(|this, _, window, cx| {
+                        this.resolve_disk_conflict(false, window, cx)
+                    }),
+                ),
+        )
 }
 
 fn banner(text: SharedString, bg: Hsla, fg: Hsla) -> impl IntoElement {
@@ -1319,5 +1495,87 @@ mod tests {
         assert_eq!(color_at("( {}"), error);
         assert_ne!(depth(0), depth(1));
         assert_eq!(depth(0), depth(3), "3 warna bergilir");
+    }
+
+    /// AC T11: buffer bersih dimuat ulang; buffer dirty mendapat banner
+    /// dengan pilihan muat ulang / pertahankan.
+    #[gpui_kit::test]
+    fn disk_changes_reload_or_conflict(cx: &mut TestAppContext) {
+        use super::DiskChange;
+
+        cx.update(gpui_kit::init);
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("w.txt");
+        fs::write(&file, "satu\n").unwrap();
+        let (pane, vcx) = cx.add_window_view(|_, _| EditorPane::new(test_config(None)));
+        let path = file.clone();
+        pane.update_in(vcx, |pane, window, cx| pane.open(path, true, window, cx));
+        vcx.run_until_parked();
+        let text = |vcx: &mut gpui_kit::VisualTestContext| {
+            pane.read_with(vcx, |pane, cx| {
+                pane.active_document().unwrap().backend.text(cx)
+            })
+        };
+        let doc_state = |vcx: &mut gpui_kit::VisualTestContext| {
+            pane.read_with(vcx, |pane, _| {
+                let doc = pane.active_document().unwrap();
+                (doc.dirty, doc.disk_conflict)
+            })
+        };
+        let changed = |vcx: &mut gpui_kit::VisualTestContext| {
+            let paths = vec![file.clone()];
+            pane.update_in(vcx, |pane, window, cx| {
+                pane.on_disk_change(&paths, window, cx)
+            });
+            vcx.run_until_parked();
+        };
+        let write = |content: &str| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            fs::write(&file, content).unwrap();
+        };
+
+        // Bersih → reload otomatis.
+        write("dua\n");
+        changed(vcx);
+        assert_eq!(text(vcx), "dua\n");
+        assert_eq!(doc_state(vcx), (false, None));
+
+        // Dirty → banner, isi lokal tidak disentuh.
+        vcx.simulate_input("lokal ");
+        vcx.run_until_parked();
+        write("tiga\n");
+        changed(vcx);
+        assert_eq!(text(vcx), "lokal dua\n");
+        assert_eq!(doc_state(vcx), (true, Some(DiskChange::Modified)));
+        // Pertahankan.
+        pane.update_in(vcx, |pane, window, cx| {
+            pane.resolve_disk_conflict(false, window, cx)
+        });
+        assert_eq!(doc_state(vcx), (true, None));
+        assert_eq!(text(vcx), "lokal dua\n");
+        // Berubah lagi → Muat ulang membuang perubahan lokal.
+        write("empat\n");
+        changed(vcx);
+        pane.update_in(vcx, |pane, window, cx| {
+            pane.resolve_disk_conflict(true, window, cx)
+        });
+        vcx.run_until_parked();
+        assert_eq!(text(vcx), "empat\n");
+        assert_eq!(doc_state(vcx), (false, None));
+
+        // Save milik Kilat sendiri tidak dianggap perubahan luar.
+        vcx.simulate_input("x");
+        vcx.run_until_parked();
+        pane.update_in(vcx, |pane, window, cx| pane.save_active(window, cx));
+        vcx.run_until_parked();
+        changed(vcx);
+        assert_eq!(doc_state(vcx), (false, None));
+        // Kursor dipertahankan (di-clamp ke akhir baris) setelah reload.
+        assert_eq!(fs::read_to_string(&file).unwrap(), "empatx\n");
+
+        // Dihapus → banner.
+        fs::remove_file(&file).unwrap();
+        changed(vcx);
+        assert_eq!(doc_state(vcx).1, Some(DiskChange::Deleted));
     }
 }

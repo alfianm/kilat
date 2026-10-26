@@ -86,6 +86,49 @@ impl FileTreeView {
         }
     }
 
+    /// Path berubah di disk (watcher): baca ulang folder yang terdampak dan
+    /// sudah dimuat. Perubahan `.gitignore` membaca ulang semua folder.
+    pub fn on_disk_change(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone() else {
+            return;
+        };
+        if paths
+            .iter()
+            .any(|path| path.file_name().is_some_and(|name| name == ".gitignore"))
+        {
+            workspace.rules().invalidate();
+            self.refresh(cx);
+            return;
+        }
+        let mut dirs: Vec<PathBuf> = paths
+            .iter()
+            .filter_map(|path| path.parent().map(Path::to_path_buf))
+            .filter(|dir| self.tree.is_loaded(dir))
+            .collect();
+        dirs.sort();
+        dirs.dedup();
+        for dir in dirs {
+            let parent_ignored = self
+                .tree
+                .entry(&dir)
+                .map(|entry| entry.ignored)
+                .unwrap_or(false);
+            self.load_dir(dir, parent_ignored, cx);
+        }
+    }
+
+    /// Baca ulang semua folder yang sudah dimuat.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        for dir in self.tree.loaded_dirs() {
+            let parent_ignored = self
+                .tree
+                .entry(&dir)
+                .map(|entry| entry.ignored)
+                .unwrap_or(false);
+            self.load_dir(dir, parent_ignored, cx);
+        }
+    }
+
     /// Folder tujuan file/folder baru: entri terpilih kalau folder, induknya
     /// kalau file, selain itu root.
     fn target_dir(&self) -> Option<PathBuf> {
@@ -507,5 +550,40 @@ mod tests {
         // Tutup folder lagi.
         tree.update(cx, |view, cx| view.activate_row(1, 1, cx));
         tree.read_with(cx, |view, _| assert_eq!(view.rows.len(), 4));
+    }
+
+    #[gpui_kit::test]
+    fn disk_changes_refresh_loaded_folders(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a.txt"), "").unwrap();
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let root = workspace.root().to_path_buf();
+        let tree = cx.new(|cx| FileTreeView::new(Some(workspace), cx));
+        cx.run_until_parked();
+
+        fs::write(root.join("b.txt"), "").unwrap();
+        tree.update(cx, |view, cx| {
+            view.on_disk_change(&[root.join("b.txt")], cx)
+        });
+        cx.run_until_parked();
+        tree.read_with(cx, |view, _| {
+            let names: Vec<_> = view.rows.iter().map(|row| row.entry.name.clone()).collect();
+            assert_eq!(names, vec!["a.txt", "b.txt"]);
+        });
+
+        // .gitignore berubah → aturan dibaca ulang, entri ditandai ignored.
+        fs::write(root.join(".gitignore"), "b.txt\n").unwrap();
+        tree.update(cx, |view, cx| {
+            view.on_disk_change(&[root.join(".gitignore")], cx)
+        });
+        cx.run_until_parked();
+        tree.read_with(cx, |view, _| {
+            let b = view
+                .rows
+                .iter()
+                .find(|row| row.entry.name == "b.txt")
+                .unwrap();
+            assert!(b.entry.ignored);
+        });
     }
 }

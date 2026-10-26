@@ -113,11 +113,13 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - Selesai: find bar sendiri di atas editor (Cmd+F, Cmd+Alt+F dengan kolom ganti) memakai `kilat-search` (literal/regex crate `regex`, case-sensitive opsional, batas 100.000 hasil): semua hasil di-highlight live (lapisan dekorasi `Search`, hasil aktif warna berbeda), Enter/Shift+Enter navigasi memutar, toggle regex (Cmd+Alt+R) dan case (Cmd+Alt+C), ganti satu (mendukung `$1`) dan ganti semua (satu langkah undo), Esc menutup. Test: unit kilat-search + gpui test alur lengkap + Cmd+F lewat keymap sungguhan
   - AC: live highlight semua hasil; Enter/Shift+Enter navigasi; toggle regex dan case; replace one/all
   - Depends on: T7
-- [ ] **T11. File watcher: reload otomatis dan banner konflik**
+- [x] **T11. File watcher: reload otomatis dan banner konflik**
+  - Selesai: `kilat_workspace::watch` (notify/FSEvents rekursif, debounce 50 ms, `.git/` diabaikan; latensi 64 ms di unit test) → tree membaca ulang folder yang sudah dimuat (perubahan `.gitignore` membaca ulang aturan) dan editor membandingkan mtime: buffer bersih dimuat ulang di background (kursor dipertahankan; end-to-end 74 ms di gpui test dengan watcher sungguhan), buffer dirty/file dihapus → banner Muat ulang / Pertahankan; save milik Kilat sendiri tidak memicu konflik
   - AC: ubah file dari terminal → buffer bersih reload < 200 ms
   - AC: buffer dirty → banner "file berubah di disk" dengan pilihan reload/keep
   - Depends on: T7
 - [ ] **G2. Gate: Kilat dipakai 10 hari kerja berturut-turut tanpa balik ke VS Code untuk edit biasa**
+  - Menunggu pemakaian harian oleh Alfian (tidak bisa dikerjakan oleh agen). Eksekusi otonom lanjut ke T12.
   - Depends on: T6, T9, T10, T11
 - [ ] **T12. Quick open (Cmd+P) dengan index background + fuzzy `nucleo`**
   - AC: index 50.000 nama file < 1 s di background, UI tidak freeze
@@ -187,6 +189,8 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T9): warna kurung memakai `TextDecorationCollection` gpui-component (dekorasi aplikasi menang atas syntax highlight), dua lapisan: pasangan di kursor (background warna selection) lalu warna kurung. Unmatched hanya dilaporkan untuk ()[]{} yang MISSING pasangannya atau berada di node ERROR (bukan `<`/`>` yang juga operator).
 - 2026-10-27 (T9): hot-reload `settings.toml` memakai polling mtime+ukuran tiap 1 detik (tanpa dependency watcher); `HighlightTheme` dibangun lewat format JSON publiknya karena field gaya di gpui-component privat. Format tema Kilat tetap TOML sendiri (ADR-6 belum diputuskan; importer VS Code = T16).
 - 2026-10-27 (T10): panel Search bawaan `EditorState` tidak punya toggle regex, jadi find bar ditulis sendiri. gpui-component mengikat Cmd+F (Search) dan Cmd+Shift+F (Replace) di konteks `Input`; binding Kilat untuk find/replace/find_in_project didaftarkan ulang di konteks `Input` supaya menang (binding belakangan menang pada kedalaman konteks yang sama).
+- 2026-10-27 (T11): `notify` 8.2.1 (hanya fitur `macos_fsevent`) dan `async-channel` 2.5.0 sudah ada di graph dependency GPUI, jadi tidak menambah crate baru. Hanya root workspace yang dipantau; file yang dibuka dari luar workspace (argumen CLI) tidak di-reload otomatis, tetapi konflik tetap tertangkap saat save (cek mtime).
+- 2026-10-27 (T11): "Pertahankan" tidak memperbarui mtime yang tercatat, sehingga Cmd+S berikutnya tetap menampilkan prompt Timpa/Batal (tidak menimpa diam-diam).
 
 ## Perubahan
 

@@ -5,6 +5,7 @@ mod ignore_rules;
 mod ops;
 pub mod path;
 mod tree;
+mod watch;
 
 use std::{
     io,
@@ -14,6 +15,7 @@ use std::{
 
 pub use ignore_rules::IgnoreRules;
 pub use tree::{Entry, EntryKind, FileTree, Row, list_dir};
+pub use watch::{DEBOUNCE as WATCH_DEBOUNCE, WorkspaceWatcher, watch};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkspaceError {

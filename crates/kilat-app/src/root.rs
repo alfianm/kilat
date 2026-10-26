@@ -12,7 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use kilat_config::{ConfigDir, DraftStore, Settings};
 use kilat_editor::EditorOptions;
-use kilat_workspace::Workspace;
+use kilat_workspace::{Workspace, WorkspaceWatcher};
 
 use crate::{
     CloseTab, Find, FindReplace, NewFile, NextTab, PreviousTab, ReopenClosedTab, Save, SaveAll,
@@ -58,6 +58,7 @@ pub struct KilatWindow {
     sidebar_open: bool,
     /// Fokus root: menerima keybinding global saat tidak ada editor aktif.
     focus_handle: FocusHandle,
+    _watcher: Option<WorkspaceWatcher>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -132,6 +133,10 @@ impl KilatWindow {
         if let Some(dir) = init.config_dir.clone() {
             Self::watch_settings(dir, window, cx);
         }
+        let watcher = init
+            .workspace
+            .as_ref()
+            .and_then(|workspace| Self::watch_workspace(workspace, window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         Self {
@@ -140,8 +145,44 @@ impl KilatWindow {
             editor_pane,
             sidebar_open: true,
             focus_handle,
+            _watcher: watcher,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Pantau perubahan file workspace; batch path diteruskan ke tree dan
+    /// editor di UI thread.
+    fn watch_workspace(
+        workspace: &Workspace,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<WorkspaceWatcher> {
+        let (tx, rx) = async_channel::unbounded::<Vec<PathBuf>>();
+        let watcher = kilat_workspace::watch(workspace.root(), move |paths| {
+            let _ = tx.send_blocking(paths);
+        })
+        .inspect_err(|err| tracing::warn!("file watcher tidak aktif: {err}"))
+        .ok()?;
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(paths) = rx.recv().await {
+                let handled = this.update_in(cx, |this, window, cx| {
+                    this.on_disk_change(&paths, window, cx)
+                });
+                if handled.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Some(watcher)
+    }
+
+    fn on_disk_change(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        tracing::debug!(count = paths.len(), "perubahan di disk");
+        self.file_tree
+            .update(cx, |tree, cx| tree.on_disk_change(paths, cx));
+        self.editor_pane
+            .update(cx, |pane, cx| pane.on_disk_change(paths, window, cx));
     }
 
     /// Polling mtime `settings.toml` dan folder `themes/` tiap detik; kalau
@@ -370,6 +411,7 @@ mod tests {
 
     use gpui_kit::{AppContext as _, TestAppContext};
     use kilat_config::{Keymap, Settings};
+    use kilat_editor::EditorBackend as _;
 
     use super::{KilatWindow, MainWindowInit};
 
@@ -660,5 +702,56 @@ mod tests {
         vcx.run_until_parked();
         let visible = root.read_with(vcx, |root, cx| root.editor_pane.read(cx).find_visible());
         assert!(!visible, "Esc menutup find bar");
+    }
+
+    /// AC T11 end-to-end: file diubah dari luar (seperti dari terminal) →
+    /// buffer bersih dimuat ulang < 200 ms lewat watcher FSEvents sungguhan.
+    #[gpui_kit::test]
+    fn external_edit_reloads_clean_buffer_quickly(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("t.txt"), "awal\n").unwrap();
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let file = workspace.root().join("t.txt");
+        let (root, vcx) = open_kilat(
+            cx,
+            MainWindowInit {
+                workspace: Some(workspace),
+                files: vec![file.clone()],
+                settings: Settings::default(),
+                drafts: None,
+                config_dir: None,
+                started: Instant::now(),
+            },
+        );
+        vcx.run_until_parked();
+        // Beri FSEvents waktu untuk mulai.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        vcx.run_until_parked();
+
+        let written = std::time::Instant::now();
+        fs::write(&file, "dari terminal\n").unwrap();
+        let mut reloaded = None;
+        while written.elapsed() < std::time::Duration::from_secs(3) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            vcx.run_until_parked();
+            let text = root.read_with(vcx, |root, cx| {
+                root.editor_pane
+                    .read(cx)
+                    .active_document()
+                    .map(|doc| doc.backend.text(cx))
+            });
+            if text.as_deref() == Some("dari terminal\n") {
+                reloaded = Some(written.elapsed());
+                break;
+            }
+        }
+        let elapsed = reloaded.expect("buffer dimuat ulang");
+        println!("reload setelah perubahan luar: {elapsed:?}");
+        assert!(
+            elapsed < std::time::Duration::from_millis(200),
+            "{elapsed:?}"
+        );
     }
 }

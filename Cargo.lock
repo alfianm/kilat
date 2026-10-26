@@ -3484,6 +3484,7 @@ name = "kilat-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "directories",
  "gpui-kit",
  "gpui-pre",
@@ -3577,6 +3578,7 @@ name = "kilat-workspace"
 version = "0.1.0"
 dependencies = [
  "ignore",
+ "notify",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
