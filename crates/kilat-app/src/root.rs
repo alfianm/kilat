@@ -15,7 +15,7 @@ use kilat_editor::EditorOptions;
 use kilat_workspace::Workspace;
 
 use crate::{
-    ToggleSidebar,
+    CloseTab, NextTab, PreviousTab, ReopenClosedTab, ToggleSidebar,
     editor_pane::{EditorPane, EditorPaneEvent, display_path},
     file_tree::{FileTreeEvent, FileTreeView},
 };
@@ -36,6 +36,8 @@ pub struct KilatWindow {
     file_tree: Entity<FileTreeView>,
     editor_pane: Entity<EditorPane>,
     sidebar_open: bool,
+    /// Fokus root: menerima keybinding global saat tidak ada editor aktif.
+    focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -93,15 +95,18 @@ impl KilatWindow {
         ];
         editor_pane.update(cx, |pane, cx| {
             for path in init.files {
-                pane.open(path, window, cx);
+                pane.open(path, true, window, cx);
             }
         });
 
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
         Self {
             workspace: init.workspace,
             file_tree,
             editor_pane,
             sidebar_open: true,
+            focus_handle,
             _subscriptions: subscriptions,
         }
     }
@@ -116,8 +121,9 @@ impl KilatWindow {
         match event {
             FileTreeEvent::Open { path, permanent } => {
                 tracing::debug!(path = %path.display(), permanent, "buka file dari tree");
+                let (path, permanent) = (path.clone(), *permanent);
                 self.editor_pane
-                    .update(cx, |pane, cx| pane.open(path.clone(), window, cx));
+                    .update(cx, |pane, cx| pane.open(path, permanent, window, cx));
             }
         }
     }
@@ -126,11 +132,14 @@ impl KilatWindow {
         &mut self,
         _: &Entity<EditorPane>,
         event: &EditorPaneEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
             EditorPaneEvent::ActiveChanged(path) => {
+                if path.is_none() {
+                    window.focus(&self.focus_handle, cx);
+                }
                 self.file_tree
                     .update(cx, |tree, cx| tree.select(path.clone(), cx));
                 cx.notify();
@@ -141,6 +150,31 @@ impl KilatWindow {
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_open = !self.sidebar_open;
         cx.notify();
+    }
+
+    fn close_tab(&mut self, _: &CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_pane
+            .update(cx, |pane, cx| pane.close_active(window, cx));
+    }
+
+    fn reopen_closed_tab(
+        &mut self,
+        _: &ReopenClosedTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor_pane
+            .update(cx, |pane, cx| pane.reopen_closed(window, cx));
+    }
+
+    fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_pane
+            .update(cx, |pane, cx| pane.activate_relative(1, window, cx));
+    }
+
+    fn previous_tab(&mut self, _: &PreviousTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_pane
+            .update(cx, |pane, cx| pane.activate_relative(-1, window, cx));
     }
 
     fn status_left(&self, cx: &App) -> SharedString {
@@ -189,7 +223,12 @@ impl Render for KilatWindow {
         v_flex()
             .id("kilat-root")
             .key_context("KilatWindow")
+            .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::toggle_sidebar))
+            .on_action(cx.listener(Self::close_tab))
+            .on_action(cx.listener(Self::reopen_closed_tab))
+            .on_action(cx.listener(Self::next_tab))
+            .on_action(cx.listener(Self::previous_tab))
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
@@ -224,5 +263,56 @@ mod tests {
         let ws = Workspace::open(&dir, true).unwrap();
         assert_eq!(window_title(Some(&ws)), format!("{} — Kilat", ws.name()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    use std::{fs, time::Instant};
+
+    use gpui_kit::TestAppContext;
+    use kilat_config::{Keymap, Settings};
+
+    use super::{KilatWindow, MainWindowInit};
+
+    /// AC T6: Cmd+W menutup tab, Cmd+Shift+T membukanya kembali (lewat
+    /// keybinding sungguhan, bukan memanggil method langsung).
+    #[gpui_kit::test]
+    fn cmd_w_and_cmd_shift_t(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::keymap::bind(&Keymap::default(), cx));
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("main.rs");
+        fs::write(&file, "fn main() {}\n").unwrap();
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let file = workspace.root().join("main.rs");
+
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            KilatWindow::new(
+                MainWindowInit {
+                    workspace: Some(workspace),
+                    files: vec![file.clone()],
+                    settings: Settings::default(),
+                    started: Instant::now(),
+                },
+                window,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let open_count = |cx: &mut gpui_kit::VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                root.editor_pane
+                    .read(cx)
+                    .active_document()
+                    .map(|doc| doc.path.clone())
+            })
+        };
+        assert_eq!(open_count(cx), Some(file.clone()));
+
+        cx.simulate_keystrokes("cmd-w");
+        cx.run_until_parked();
+        assert_eq!(open_count(cx), None);
+
+        cx.simulate_keystrokes("cmd-shift-t");
+        cx.run_until_parked();
+        assert_eq!(open_count(cx), Some(file));
     }
 }

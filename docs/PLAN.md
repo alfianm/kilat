@@ -87,7 +87,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
 - [ ] **T5b. Ukur scroll 10.000 baris di app sungguhan dengan layar aktif (`script/scroll-bench.sh`)** (ditunda: layar Mac terkunci selama eksekusi otonom, macOS hanya memberi 1 frame ke window; AC T5 dipenuhi lewat pengukuran headless `script/perf-tests.sh`)
   - AC: baris `scroll-bench (app)` di `docs/BASELINE_SCROLL.md` tanpa frame > 16 ms
   - Depends on: T5
-- [ ] **T6. Tab bar: preview vs permanen, dirty indicator, close/reopen**
+- [x] **T6. Tab bar: preview vs permanen, dirty indicator, close/reopen**
+  - Selesai: tab bar sendiri (italic = preview, `●` = dirty, tombol tutup); preview bersih diganti preview berikutnya, klik ganda di tree/tab = permanen; tab baru disisipkan setelah tab aktif; Cmd+W / Cmd+Shift+T (stack 20 path) / Cmd+Alt+→/←; root window punya focus handle sehingga keybinding global tetap jalan saat semua tab tertutup. Test: model preview/close/reopen + keystroke `cmd-w`/`cmd-shift-t` lewat keymap sungguhan
   - AC: klik tunggal = tab preview (italic, diganti preview berikutnya); klik ganda = permanen
   - AC: Cmd+W tutup, Cmd+Shift+T buka kembali tab terakhir
   - Depends on: T5
@@ -168,6 +169,7 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T5): `load_file`: batas keras 64 MB (ditolak dengan pesan), > `max_highlight_bytes` dibuka read-only sebagai plain text dengan banner, non-UTF-8 ditolak dengan banner error. Bahasa dideteksi dari path lalu shebang baris pertama.
 - 2026-10-27 (T5): AC frame scroll diukur headless (`script/perf-tests.sh`: `TestAppContext::build_with_text_system` + text system CoreText asli, `harness = false` karena platform macOS wajib di main thread) karena layar terkunci menghentikan frame di app sungguhan. `script/scroll-bench.sh` (env `KILAT_SCROLL_BENCH`, `ZED_MEASUREMENTS=1`) disiapkan untuk pengukuran in-app (T5b).
 - 2026-10-27 (T5): `kilat <folder> [file...]` membuka file dari argumen sebagai dokumen (dipakai measure.sh untuk metrik "3 tab"). Tab aktif disinkronkan ke seleksi file tree.
+- 2026-10-27 (T6): tab bar digambar sendiri (bukan `TabBar` gpui-component) untuk label italic, indikator dirty, tombol tutup, dan deteksi klik ganda. Tab dibuka ulang (Cmd+Shift+T) selalu permanen; path yang sudah tidak ada dilewati. Konfirmasi menutup tab dirty ditangani di T7 (butuh save).
 
 ## Perubahan
 

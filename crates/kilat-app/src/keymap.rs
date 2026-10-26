@@ -3,7 +3,7 @@
 use gpui_kit::*;
 use kilat_config::Keymap;
 
-use crate::{Quit, ToggleSidebar};
+use crate::{CloseTab, NextTab, PreviousTab, Quit, ReopenClosedTab, ToggleSidebar};
 
 /// Aksi GPUI untuk nama aksi di keymap. `None` untuk aksi yang belum
 /// diimplementasi (tombolnya dibiarkan tidak terikat).
@@ -11,6 +11,10 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
     let action: Box<dyn Action> = match name {
         "quit" => Box::new(Quit),
         "toggle_sidebar" => Box::new(ToggleSidebar),
+        "close_tab" => Box::new(CloseTab),
+        "reopen_closed_tab" => Box::new(ReopenClosedTab),
+        "next_tab" => Box::new(NextTab),
+        "previous_tab" => Box::new(PreviousTab),
         _ => return None,
     };
     Some(action)
@@ -61,7 +65,15 @@ mod tests {
     #[test]
     fn implemented_actions_resolve() {
         assert!(action_for("quit").is_some());
-        assert!(action_for("toggle_sidebar").is_some());
+        for name in [
+            "toggle_sidebar",
+            "close_tab",
+            "reopen_closed_tab",
+            "next_tab",
+            "previous_tab",
+        ] {
+            assert!(action_for(name).is_some(), "{name}");
+        }
         assert!(action_for("terbang").is_none());
     }
 }

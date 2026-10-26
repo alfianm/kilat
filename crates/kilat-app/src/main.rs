@@ -15,7 +15,17 @@ use gpui_kit::*;
 use kilat_config::{ConfigDir, Keymap, Settings};
 use kilat_workspace::Workspace;
 
-actions!(kilat, [Quit, ToggleSidebar]);
+actions!(
+    kilat,
+    [
+        Quit,
+        ToggleSidebar,
+        CloseTab,
+        ReopenClosedTab,
+        NextTab,
+        PreviousTab
+    ]
+);
 
 fn main() -> Result<()> {
     let started = Instant::now();
