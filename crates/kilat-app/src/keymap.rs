@@ -4,7 +4,9 @@ use gpui_kit::component::input::{Redo, Undo};
 use gpui_kit::*;
 use kilat_config::Keymap;
 
-use crate::{CloseTab, NextTab, PreviousTab, Quit, ReopenClosedTab, Save, SaveAll, ToggleSidebar};
+use crate::{
+    CloseTab, NewFile, NextTab, PreviousTab, Quit, ReopenClosedTab, Save, SaveAll, ToggleSidebar,
+};
 
 /// Aksi GPUI untuk nama aksi di keymap. `None` untuk aksi yang belum
 /// diimplementasi (tombolnya dibiarkan tidak terikat).
@@ -16,6 +18,7 @@ pub fn action_for(name: &str) -> Option<Box<dyn Action>> {
         "reopen_closed_tab" => Box::new(ReopenClosedTab),
         "next_tab" => Box::new(NextTab),
         "previous_tab" => Box::new(PreviousTab),
+        "new_file" => Box::new(NewFile),
         "save" => Box::new(Save),
         "save_all" => Box::new(SaveAll),
         "undo" => Box::new(Undo),
@@ -76,6 +79,7 @@ mod tests {
             "reopen_closed_tab",
             "next_tab",
             "previous_tab",
+            "new_file",
             "save",
             "save_all",
             "undo",

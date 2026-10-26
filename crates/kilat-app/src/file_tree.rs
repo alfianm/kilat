@@ -1,12 +1,23 @@
 //! Sidebar file tree: list datar virtual di atas `kilat_workspace::FileTree`.
 //! Folder dibaca di background saat pertama kali dibuka.
 
-use std::{collections::HashSet, path::PathBuf, rc::Rc};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
+    input::{Input, InputState},
+    menu::ContextMenuExt as _,
+    v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use kilat_workspace::{EntryKind, FileTree, Row, Workspace};
+
+use crate::{DeleteEntry, NewFile, NewFolder, RenameEntry, RevealInFinder};
 
 const ROW_HEIGHT: f32 = 22.;
 const INDENT: f32 = 12.;
@@ -14,13 +25,25 @@ const INDENT: f32 = 12.;
 pub enum FileTreeEvent {
     /// Klik tunggal = `permanent: false` (tab preview); klik ganda = permanen.
     Open { path: PathBuf, permanent: bool },
+    /// File/folder diganti nama: tab yang terbuka ikut pindah.
+    Renamed { from: PathBuf, to: PathBuf },
+    /// File/folder dipindah ke Trash: tab di dalamnya ditutup.
+    Trashed(PathBuf),
+}
+
+/// Operasi yang menunggu nama dari dialog.
+#[derive(Clone)]
+pub(crate) enum NameOp {
+    NewFile { dir: PathBuf },
+    NewFolder { dir: PathBuf },
+    Rename { path: PathBuf },
 }
 
 pub struct FileTreeView {
     workspace: Option<Workspace>,
     tree: FileTree,
     rows: Rc<Vec<Row>>,
-    selected: Option<PathBuf>,
+    pub(crate) selected: Option<PathBuf>,
     loading: HashSet<PathBuf>,
     scroll: UniformListScrollHandle,
     focus_handle: FocusHandle,
@@ -61,6 +84,176 @@ impl FileTreeView {
             self.selected = path;
             cx.notify();
         }
+    }
+
+    /// Folder tujuan file/folder baru: entri terpilih kalau folder, induknya
+    /// kalau file, selain itu root.
+    fn target_dir(&self) -> Option<PathBuf> {
+        let workspace = self.workspace.as_ref()?;
+        let Some(selected) = self.selected.as_ref() else {
+            return Some(workspace.root().to_path_buf());
+        };
+        match self.tree.entry(selected) {
+            Some(entry) if entry.is_dir() => Some(entry.path.clone()),
+            _ => selected
+                .parent()
+                .map(Path::to_path_buf)
+                .filter(|dir| workspace.contains(dir))
+                .or_else(|| Some(workspace.root().to_path_buf())),
+        }
+    }
+
+    pub fn new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dir) = self.target_dir() {
+            self.prompt_name("File baru", "", NameOp::NewFile { dir }, window, cx);
+        }
+    }
+
+    fn new_folder(&mut self, _: &NewFolder, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dir) = self.target_dir() {
+            self.prompt_name("Folder baru", "", NameOp::NewFolder { dir }, window, cx);
+        }
+    }
+
+    fn rename_entry(&mut self, _: &RenameEntry, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.prompt_name("Ganti nama", &name, NameOp::Rename { path }, window, cx);
+    }
+
+    fn delete_entry(&mut self, _: &DeleteEntry, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(workspace), Some(path)) = (self.workspace.clone(), self.selected.clone()) else {
+            return;
+        };
+        let name = workspace.relative(&path).display().to_string();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Pindahkan {name} ke Trash?"),
+            Some("File bisa dipulihkan dari Trash."),
+            &["Pindahkan ke Trash", "Batal"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                match workspace.move_to_trash(&path) {
+                    Ok(()) => {
+                        tracing::info!(path = %path.display(), "dipindah ke Trash");
+                        this.selected = None;
+                        this.reload_parent(&path, cx);
+                        cx.emit(FileTreeEvent::Trashed(path.clone()));
+                    }
+                    Err(err) => window.push_notification(err.to_string(), cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn reveal_in_finder(&mut self, _: &RevealInFinder, _: &mut Window, cx: &mut Context<Self>) {
+        let path = self
+            .selected
+            .clone()
+            .or_else(|| self.workspace.as_ref().map(|ws| ws.root().to_path_buf()));
+        if let Some(path) = path {
+            cx.reveal_path(&path);
+        }
+    }
+
+    fn prompt_name(
+        &mut self,
+        title: &'static str,
+        initial: &str,
+        op: NameOp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.to_string()));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let view = cx.weak_entity();
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let input = input.clone();
+            let view = view.clone();
+            let op = op.clone();
+            dialog
+                .title(title)
+                .child(Input::new(&input))
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let name = input.read(cx).value().trim().to_string();
+                    let op = op.clone();
+                    let _ = view.update(cx, |this, cx| this.apply_name_op(op, &name, window, cx));
+                    true
+                })
+        });
+    }
+
+    pub(crate) fn apply_name_op(
+        &mut self,
+        op: NameOp,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workspace) = self.workspace.clone() else {
+            return;
+        };
+        let result = match &op {
+            NameOp::NewFile { dir } => workspace.create_file(dir, name),
+            NameOp::NewFolder { dir } => workspace.create_dir(dir, name),
+            NameOp::Rename { path } => workspace.rename(path, name),
+        };
+        let path = match result {
+            Ok(path) => path,
+            Err(err) => {
+                window.push_notification(err.to_string(), cx);
+                return;
+            }
+        };
+        tracing::info!(path = %path.display(), "operasi file selesai");
+        if let Some(parent) = path.parent()
+            && parent != workspace.root()
+            && !self.tree.is_expanded(parent)
+        {
+            self.tree.toggle(parent);
+        }
+        self.reload_parent(&path, cx);
+        self.selected = Some(path.clone());
+        match op {
+            NameOp::NewFile { .. } => cx.emit(FileTreeEvent::Open {
+                path,
+                permanent: true,
+            }),
+            NameOp::NewFolder { .. } => {}
+            NameOp::Rename { path: from } => {
+                if from.parent() != path.parent() {
+                    self.reload_parent(&from, cx);
+                }
+                cx.emit(FileTreeEvent::Renamed { from, to: path });
+            }
+        }
+        cx.notify();
+    }
+
+    /// Baca ulang folder induk `path`.
+    fn reload_parent(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        let parent_ignored = self
+            .tree
+            .entry(parent)
+            .map(|entry| entry.ignored)
+            .unwrap_or(false);
+        self.tree.invalidate(parent);
+        self.load_dir(parent.to_path_buf(), parent_ignored, cx);
     }
 
     fn load_dir(&mut self, dir: PathBuf, parent_ignored: bool, cx: &mut Context<Self>) {
@@ -170,6 +363,15 @@ impl FileTreeView {
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.activate_row(ix, event.click_count(), cx);
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    if let Some(row) = this.rows.get(ix) {
+                        this.selected = Some(row.entry.path.clone());
+                        cx.notify();
+                    }
+                }),
+            )
     }
 }
 
@@ -183,9 +385,25 @@ impl Render for FileTreeView {
             .unwrap_or_else(|| "TIDAK ADA FOLDER".to_string());
         let rows = self.rows.clone();
 
+        let focus = self.focus_handle.clone();
         v_flex()
             .id("file-tree")
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::new_file))
+            .on_action(cx.listener(Self::new_folder))
+            .on_action(cx.listener(Self::rename_entry))
+            .on_action(cx.listener(Self::delete_entry))
+            .on_action(cx.listener(Self::reveal_in_finder))
+            .context_menu(move |menu, _, _| {
+                menu.action_context(focus.clone())
+                    .menu("File Baru…", Box::new(NewFile))
+                    .menu("Folder Baru…", Box::new(NewFolder))
+                    .separator()
+                    .menu("Ganti Nama…", Box::new(RenameEntry))
+                    .menu("Pindahkan ke Trash", Box::new(DeleteEntry))
+                    .separator()
+                    .menu("Tampilkan di Finder", Box::new(RevealInFinder))
+            })
             .size_full()
             .bg(theme.sidebar)
             .text_color(theme.sidebar_foreground)
@@ -262,8 +480,8 @@ mod tests {
         let opened: Rc<RefCell<Vec<(PathBuf, bool)>>> = Rc::default();
         let sink = opened.clone();
         cx.update(|cx| {
-            cx.subscribe(&tree, move |_, event: &FileTreeEvent, _| match event {
-                FileTreeEvent::Open { path, permanent } => {
+            cx.subscribe(&tree, move |_, event: &FileTreeEvent, _| {
+                if let FileTreeEvent::Open { path, permanent } = event {
                     sink.borrow_mut().push((path.clone(), *permanent));
                 }
             })

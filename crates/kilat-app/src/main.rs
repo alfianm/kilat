@@ -24,6 +24,11 @@ actions!(
         ReopenClosedTab,
         Save,
         SaveAll,
+        NewFile,
+        NewFolder,
+        RenameEntry,
+        DeleteEntry,
+        RevealInFinder,
         NextTab,
         PreviousTab
     ]

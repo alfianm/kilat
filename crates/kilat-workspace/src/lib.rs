@@ -2,6 +2,7 @@
 //! menghormati `.gitignore`, dan normalisasi path.
 
 mod ignore_rules;
+mod ops;
 pub mod path;
 mod tree;
 

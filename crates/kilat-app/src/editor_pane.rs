@@ -16,6 +16,8 @@ use kilat_syntax::LanguageId;
 
 /// Satu file yang terbuka.
 pub struct Document {
+    /// ID stabil selama dokumen terbuka (path bisa berubah karena rename).
+    id: u64,
     pub path: PathBuf,
     pub language: LanguageId,
     pub backend: CodeEditorBackend,
@@ -76,6 +78,7 @@ pub struct EditorPane {
     max_highlight_bytes: u64,
     drafts: Option<DraftStore>,
     draft_delay: Duration,
+    next_id: u64,
     /// Pesan error terakhir (file tidak bisa dibuka), tampil di atas editor.
     error: Option<SharedString>,
     scroll_bench: Option<ScrollBench>,
@@ -115,6 +118,7 @@ impl EditorPane {
             max_highlight_bytes: config.max_highlight_bytes,
             drafts: config.drafts,
             draft_delay: config.draft_delay,
+            next_id: 0,
             error: None,
             scroll_bench: None,
         }
@@ -205,11 +209,11 @@ impl EditorPane {
             tracing::info!(path = %file.path.display(), "draft dipulihkan");
         }
         let pane = cx.weak_entity();
-        let changed_path = file.path.clone();
+        self.next_id += 1;
+        let id = self.next_id;
         let change = backend.on_change(
             Box::new(move |cx| {
-                let path = changed_path.clone();
-                let _ = pane.update(cx, |pane, cx| pane.mark_changed(&path, cx));
+                let _ = pane.update(cx, |pane, cx| pane.mark_changed(id, cx));
             }),
             cx,
         );
@@ -222,6 +226,7 @@ impl EditorPane {
             "file dibuka"
         );
         let document = Document {
+            id,
             path: file.path,
             language: file.language,
             backend,
@@ -366,9 +371,13 @@ impl EditorPane {
         self.activate(next, window, cx);
     }
 
-    /// Dipanggil saat user mengubah isi dokumen `path`.
-    fn mark_changed(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(ix) = self.index_of(path) else {
+    fn index_of_id(&self, id: u64) -> Option<usize> {
+        self.documents.iter().position(|doc| doc.id == id)
+    }
+
+    /// Dipanggil saat user mengubah isi dokumen `id`.
+    fn mark_changed(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(ix) = self.index_of_id(id) else {
             return;
         };
         let delay = self.draft_delay;
@@ -379,10 +388,9 @@ impl EditorPane {
         let became_dirty = !doc.dirty;
         doc.dirty = true;
         if has_drafts {
-            let path = path.to_path_buf();
             doc.draft_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(delay).await;
-                let _ = this.update(cx, |this, cx| this.write_draft(&path, cx));
+                let _ = this.update(cx, |this, cx| this.write_draft(id, cx));
             }));
         }
         if became_dirty {
@@ -390,16 +398,16 @@ impl EditorPane {
         }
     }
 
-    /// Tulis draft dokumen `path` di background.
-    fn write_draft(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let (Some(drafts), Some(ix)) = (self.drafts.clone(), self.index_of(path)) else {
+    /// Tulis draft dokumen `id` di background.
+    fn write_draft(&mut self, id: u64, cx: &mut Context<Self>) {
+        let (Some(drafts), Some(ix)) = (self.drafts.clone(), self.index_of_id(id)) else {
             return;
         };
         if !self.documents[ix].dirty {
             return;
         }
         let text = self.documents[ix].backend.text(cx);
-        let path = path.to_path_buf();
+        let path = self.documents[ix].path.clone();
         cx.background_executor()
             .spawn(async move {
                 match drafts.save(&path, &text) {
@@ -424,6 +432,44 @@ impl EditorPane {
                 }
             })
             .detach();
+    }
+
+    /// File/folder `from` diganti nama menjadi `to`: path tab yang terbuka
+    /// (termasuk yang ada di dalam folder) ikut diperbarui.
+    pub fn rename_path(&mut self, from: &Path, to: &Path, cx: &mut Context<Self>) {
+        for ix in 0..self.documents.len() {
+            let Ok(rest) = self.documents[ix].path.strip_prefix(from) else {
+                continue;
+            };
+            let new_path = if rest.as_os_str().is_empty() {
+                to.to_path_buf()
+            } else {
+                to.join(rest)
+            };
+            let old_path = std::mem::replace(&mut self.documents[ix].path, new_path);
+            if self.documents[ix].dirty {
+                self.discard_draft(&old_path, cx);
+                let id = self.documents[ix].id;
+                self.write_draft(id, cx);
+            }
+        }
+        if let Some(doc) = self.active_document() {
+            cx.emit(EditorPaneEvent::ActiveChanged(Some(doc.path.clone())));
+        }
+        cx.notify();
+    }
+
+    /// `path` dipindah ke Trash: tutup tab di dalamnya tanpa konfirmasi.
+    pub fn close_under(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(ix) = self
+            .documents
+            .iter()
+            .position(|doc| doc.path.starts_with(path))
+        {
+            let doc_path = self.documents[ix].path.clone();
+            self.discard_draft(&doc_path, cx);
+            self.close_now(ix, window, cx);
+        }
     }
 
     /// Tulis draft semua dokumen dirty secara sinkron (dipanggil saat quit),

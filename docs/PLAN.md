@@ -67,9 +67,10 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: project 50.000 file terbuka < 200 ms karena hanya root yang dibaca
   - AC: entri yang di-ignore tetap tampil dengan opacity 50%; symlink keluar root tidak diikuti
   - Depends on: T1
-- [ ] **T3b. Aksi file tree: new file, new folder, rename, delete (ke Trash), reveal in Finder** (ditambahkan saat review T3: ada di PRD tapi tidak punya task)
+- [x] **T3b. Aksi file tree: new file, new folder, rename, delete (ke Trash), reveal in Finder** (ditambahkan saat review T3: ada di PRD tapi tidak punya task)
   - AC: nama divalidasi `validate_file_name`; delete memindah ke Trash (bukan hapus permanen); tree ter-refresh setelah aksi
   - Depends on: T3, T7
+  - Selesai: menu konteks klik kanan di sidebar (File Baru, Folder Baru, Ganti Nama, Pindahkan ke Trash, Tampilkan di Finder) + Cmd+N; dialog nama `InputState`; operasi di `kilat-workspace` (cek root + nama, tidak pernah menimpa, `create_new`); Trash via crate `trash` metode NSFileManager; reveal via `App::reveal_path`; rename memindahkan tab terbuka (termasuk isi folder), Trash menutup tabnya. Test: ops + `#[gpui::test]` new/rename lewat window dengan `Root`
 - [x] **T4. `kilat-syntax`: language registry + bundle 6 grammar pertama (Rust, TypeScript, TSX, PHP, HTML, JSON)**
   - Selesai: registry statis (ekstensi, nama file, shebang, komentar, grammar, query); query resmi disalin ke `crates/kilat-syntax/queries/<lang>/`; engine highlight sendiri dengan injection (PHP → HTML terbukti); pemetaan capture → 12 scope sesuai tabel PRD; golden test `tests/fixtures/<lang>/*.golden` (regenerasi `KILAT_UPDATE_GOLDEN=1`); bench criterion 77 ms (median), test `tests/perf.rs` 76 ms
   - AC: `Language::detect(path)` benar untuk semua ekstensi di tabel bahasa
@@ -174,6 +175,8 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T7): `DraftStore` ada di kilat-config (sesuai pembagian crate di Technical Design). Format draft: header `kilat-draft 1` + path + isi; nama file hash FNV-1a 64-bit (stabil antar versi Rust, tidak butuh crate hash). Path berisi newline tidak di-draft (dicatat di log).
 - 2026-10-27 (T7): quit tidak menanyakan "simpan?"; semua dokumen dirty di-flush sebagai draft (hot exit) dan dipulihkan saat file dibuka lagi. Konfirmasi hanya saat menutup tab dirty.
 - 2026-10-27 (T7): Cmd+Z/Cmd+Shift+Z dipetakan ke aksi `Undo`/`Redo` gpui-component (keymap Kilat bisa meng-override); riwayat undo milik `EditorState` (maks 1000 transaksi). Test kill -9 disimulasikan di gpui test (window dibuang tanpa save/flush) karena app tidak bisa diketik dari luar saat layar terkunci.
+- 2026-10-27 (T3b): crate `trash` 5.2.9 dipakai dengan `DeleteMethod::NsFileManager` (default crate menjalankan `osascript` ke Finder: subprocess + butuh izin Automation). Konsekuensi: "Put Back" Finder kadang tidak tersedia (bug macOS), file tetap bisa diseret keluar dari Trash. Test Trash sungguhan ditandai `#[ignore]` (saat dijalankan sekali di pengembangan, satu file kosong `kilat-trash-test.txt` masuk Trash user).
+- 2026-10-27 (T3b): dokumen dilacak dengan ID internal (bukan path) untuk event perubahan/draft, supaya rename tidak memutus pelacakan dirty.
 
 ## Perubahan
 

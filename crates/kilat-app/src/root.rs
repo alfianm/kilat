@@ -15,7 +15,7 @@ use kilat_editor::EditorOptions;
 use kilat_workspace::Workspace;
 
 use crate::{
-    CloseTab, NextTab, PreviousTab, ReopenClosedTab, Save, SaveAll, ToggleSidebar,
+    CloseTab, NewFile, NextTab, PreviousTab, ReopenClosedTab, Save, SaveAll, ToggleSidebar,
     editor_pane::{EditorPane, EditorPaneEvent, PaneConfig, display_path},
     file_tree::{FileTreeEvent, FileTreeView},
 };
@@ -136,6 +136,14 @@ impl KilatWindow {
                 self.editor_pane
                     .update(cx, |pane, cx| pane.open(path, permanent, window, cx));
             }
+            FileTreeEvent::Renamed { from, to } => {
+                self.editor_pane
+                    .update(cx, |pane, cx| pane.rename_path(from, to, cx));
+            }
+            FileTreeEvent::Trashed(path) => {
+                self.editor_pane
+                    .update(cx, |pane, cx| pane.close_under(path, window, cx));
+            }
         }
     }
 
@@ -176,6 +184,11 @@ impl KilatWindow {
     ) {
         self.editor_pane
             .update(cx, |pane, cx| pane.reopen_closed(window, cx));
+    }
+
+    fn new_file(&mut self, action: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_tree
+            .update(cx, |tree, cx| tree.new_file(action, window, cx));
     }
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
@@ -248,6 +261,7 @@ impl Render for KilatWindow {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::close_tab))
             .on_action(cx.listener(Self::reopen_closed_tab))
+            .on_action(cx.listener(Self::new_file))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::save_all))
             .on_action(cx.listener(Self::next_tab))
@@ -290,10 +304,29 @@ mod tests {
 
     use std::{fs, time::Instant};
 
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{AppContext as _, TestAppContext};
     use kilat_config::{Keymap, Settings};
 
     use super::{KilatWindow, MainWindowInit};
+
+    /// Buka window seperti app sungguhan (`gpui_kit::open_window` membungkus
+    /// view dengan `Root`, dibutuhkan notifikasi dan dialog).
+    fn open_kilat(
+        cx: &mut TestAppContext,
+        init: MainWindowInit,
+    ) -> (
+        gpui_kit::Entity<KilatWindow>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| KilatWindow::new(init, window, cx))
+            })
+            .unwrap()
+        });
+        let vcx = gpui_kit::VisualTestContext::from_window(window, cx).into_mut();
+        (view, vcx)
+    }
 
     /// AC T6: Cmd+W menutup tab, Cmd+Shift+T membukanya kembali (lewat
     /// keybinding sungguhan, bukan memanggil method langsung).
@@ -399,5 +432,84 @@ mod tests {
         vcx.run_until_parked();
         assert_eq!(dirty(vcx), None, "tab ditutup tanpa menyimpan");
         assert_eq!(fs::read_to_string(&file).unwrap(), "baru isi\n");
+    }
+
+    /// T3b: file baru dibuka sebagai tab; rename memindahkan tab yang terbuka.
+    #[gpui_kit::test]
+    fn tree_new_file_and_rename_follow_tabs(cx: &mut TestAppContext) {
+        use crate::file_tree::NameOp;
+
+        cx.update(gpui_kit::init);
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("src")).unwrap();
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let root_dir = workspace.root().to_path_buf();
+
+        let (root, vcx) = open_kilat(
+            cx,
+            MainWindowInit {
+                workspace: Some(workspace),
+                files: Vec::new(),
+                settings: Settings::default(),
+                drafts: None,
+                started: Instant::now(),
+            },
+        );
+        vcx.run_until_parked();
+        let tree = root.read_with(vcx, |root, _| root.file_tree.clone());
+        let active = |vcx: &mut gpui_kit::VisualTestContext| {
+            root.read_with(vcx, |root, cx| {
+                root.editor_pane
+                    .read(cx)
+                    .active_document()
+                    .map(|doc| doc.path.clone())
+            })
+        };
+
+        let src = root_dir.join("src");
+        tree.update_in(vcx, |tree, window, cx| {
+            tree.apply_name_op(NameOp::NewFile { dir: src.clone() }, "baru.rs", window, cx)
+        });
+        vcx.run_until_parked();
+        let created = src.join("baru.rs");
+        assert!(created.is_file());
+        assert_eq!(active(vcx), Some(created.clone()));
+
+        // Nama tidak valid: tidak ada yang berubah.
+        tree.update_in(vcx, |tree, window, cx| {
+            tree.apply_name_op(
+                NameOp::NewFile { dir: src.clone() },
+                "../luar.rs",
+                window,
+                cx,
+            )
+        });
+        vcx.run_until_parked();
+        assert!(!root_dir.join("luar.rs").exists());
+
+        tree.update_in(vcx, |tree, window, cx| {
+            tree.apply_name_op(
+                NameOp::Rename {
+                    path: created.clone(),
+                },
+                "lama.rs",
+                window,
+                cx,
+            )
+        });
+        vcx.run_until_parked();
+        let renamed = src.join("lama.rs");
+        assert!(renamed.is_file() && !created.exists());
+        assert_eq!(active(vcx), Some(renamed.clone()));
+        tree.read_with(vcx, |tree, _| {
+            assert_eq!(tree.selected.as_deref(), Some(renamed.as_path()));
+        });
+
+        // Rename folder: tab di dalamnya ikut pindah.
+        tree.update_in(vcx, |tree, window, cx| {
+            tree.apply_name_op(NameOp::Rename { path: src.clone() }, "lib", window, cx)
+        });
+        vcx.run_until_parked();
+        assert_eq!(active(vcx), Some(root_dir.join("lib/lama.rs")));
     }
 }

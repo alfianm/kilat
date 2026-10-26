@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 ignore.workspace = true
 thiserror.workspace = true
+trash.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
