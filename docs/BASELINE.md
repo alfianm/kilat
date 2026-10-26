@@ -12,3 +12,4 @@ Ditulis otomatis oleh `script/measure.sh` (release build, macOS arm64).
 | tanggal | commit | startup_ms | first_ms | wall_ms | rss_mb | footprint_mb | binary_mb | app_mb | tab | catatan |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-10-27 01:38 | uncommitted+dirty | 187 | 513 | 199 | 86.3 | 44.0 | 10.0 | n/a | 0 | T1 window kosong + sidebar; layar terkunci, CPU dibagi build lain |
+| 2026-10-27 02:24 | 44dc1b9+dirty | 192 | 729 | 203 | 99.8 | 49.0 | 17.2 | n/a | 3 | T5 editor read-only, grammar ter-link; 3 tab |

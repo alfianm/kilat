@@ -79,10 +79,14 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
 - [x] **G1. Gate: baseline RAM idle ≤ 90 MB; kalau lebih, revisi target di PRD sebelum lanjut**
   - Lulus: RSS idle T1 86,3 MB (phys_footprint 44 MB) ≤ 90 MB → target 150 MB tetap. Grammar belum di-link ke binary app sampai T5; diukur ulang di T5
   - Depends on: T1, T4
-- [ ] **T5. `kilat-editor`: trait `EditorBackend` + implementasi atas `CodeEditor`, mode read-only**
+- [x] **T5. `kilat-editor`: trait `EditorBackend` + implementasi atas `CodeEditor`, mode read-only**
+  - Selesai: trait `EditorBackend` + `CodeEditorBackend` (`EditorState`/`Editor` gpui-component); bahasa kilat-syntax didaftarkan ke `LanguageRegistry` (query sama dengan golden test); `load_file` di background (deteksi bahasa + shebang, > 5 MB read-only plain + banner, non-UTF-8 ditolak dengan pesan, batas keras 64 MB); klik tree / argumen CLI membuka file. Scroll 10.000 baris headless (CoreText asli): max 0,48 ms/frame release, 2,4 ms debug (`docs/BASELINE_SCROLL.md`). RSS dengan 3 file: 99,8 MB
   - AC: klik file di tree → isi tampil dengan highlight dari T4
   - AC: scroll file 10.000 baris tanpa frame > 16 ms (dicatat dari log frame time)
   - Depends on: T3, T4
+- [ ] **T5b. Ukur scroll 10.000 baris di app sungguhan dengan layar aktif (`script/scroll-bench.sh`)** (ditunda: layar Mac terkunci selama eksekusi otonom, macOS hanya memberi 1 frame ke window; AC T5 dipenuhi lewat pengukuran headless `script/perf-tests.sh`)
+  - AC: baris `scroll-bench (app)` di `docs/BASELINE_SCROLL.md` tanpa frame > 16 ms
+  - Depends on: T5
 - [ ] **T6. Tab bar: preview vs permanen, dirty indicator, close/reopen**
   - AC: klik tunggal = tab preview (italic, diganti preview berikutnya); klik ganda = permanen
   - AC: Cmd+W tutup, Cmd+Shift+T buka kembali tab terakhir
@@ -159,6 +163,11 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T4): engine highlight kilat-syntax meniru aturan prioritas highlighter gpui-component (range identik: match pertama menang; overlap: capture belakangan menimpa; injection menimpa induk) supaya golden span = warna di editor. Query resmi tree-sitter-rust punya typo regex konstanta (`$'`), jadi `MAX_ITEMS` berwarna type, bukan constant; dibiarkan apa adanya (query resmi tidak diubah).
 - 2026-10-27 (T4): `@attribute` (atribut HTML, `#[derive]` Rust) dipetakan ke scope constant (oranye di palet One Dark); `@variable.builtin` (this/self) ke keyword; `@label` tanpa warna.
 - 2026-10-27 (T4): `brackets.scm` ditulis sendiri per bahasa (format Zed `("(" @open ")" @close)`); grammar resmi tidak menyediakannya. HTML tidak punya pasangan kurung token. Profil dev memakai `opt-level = 3` untuk tree-sitter, grammar, dan kilat-syntax supaya test performa bermakna.
+- 2026-10-27 (T5): trait `EditorBackend` berisi operasi yang dipakai app (set_text, text, bahasa, read-only, kursor, scroll, soft wrap, fokus, elemen, langganan perubahan); `CodeEditorBackend` membungkus `Entity<EditorState>`. Flag read-only disimpan di backend karena `EditorState` tidak punya getter publik.
+- 2026-10-27 (T5): virtual scrolling, parse inkremental (sinkron ≤ 2 ms lalu background, debounce 150 ms), dan rope disediakan `EditorState` gpui-component; Kilat tidak menduplikasinya (ADR-2).
+- 2026-10-27 (T5): `load_file`: batas keras 64 MB (ditolak dengan pesan), > `max_highlight_bytes` dibuka read-only sebagai plain text dengan banner, non-UTF-8 ditolak dengan banner error. Bahasa dideteksi dari path lalu shebang baris pertama.
+- 2026-10-27 (T5): AC frame scroll diukur headless (`script/perf-tests.sh`: `TestAppContext::build_with_text_system` + text system CoreText asli, `harness = false` karena platform macOS wajib di main thread) karena layar terkunci menghentikan frame di app sungguhan. `script/scroll-bench.sh` (env `KILAT_SCROLL_BENCH`, `ZED_MEASUREMENTS=1`) disiapkan untuk pengukuran in-app (T5b).
+- 2026-10-27 (T5): `kilat <folder> [file...]` membuka file dari argumen sebagai dokumen (dipakai measure.sh untuk metrik "3 tab"). Tab aktif disinkronkan ke seleksi file tree.
 
 ## Perubahan
 

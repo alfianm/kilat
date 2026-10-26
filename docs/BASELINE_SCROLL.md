@@ -1,0 +1,14 @@
+# BASELINE: highlight dan scroll file besar
+
+- `perf-tests.sh` (headless): `big.rs` 10.000 baris. Highlight = parse + query penuh
+  di kilat-syntax. Scroll = window GPUI headless dengan text system CoreText asli,
+  gulir 40 baris per langkah, durasi `Window::draw` (render + layout + paint) per frame.
+- `scroll-bench.sh` (app sungguhan): `frame duration` dari GPUI (`ZED_MEASUREMENTS=1`);
+  butuh layar aktif (macOS tidak memberi frame ke window di balik lock screen).
+
+AC T4: highlight < 100 ms. AC T5: tidak ada frame > 16 ms.
+
+| tanggal | commit | sumber | hasil |
+| --- | --- | --- | --- |
+| 2026-10-27 02:21 | 44dc1b9+dirty | perf-tests (headless) | highlight 71.614417ms; scroll 250 frame, p50 411.375µs, p99 433.625µs, max 475.5µs (Size { 1920px × 1080px }, tinggi baris Some(20px), Some(27) baris terlihat) |
+| 2026-10-27 02:05 | 44dc1b9+dirty | scroll-bench (app) big.rs | tidak selesai: layar Mac terkunci sehingga macOS hanya memberi 1 frame (5,18 ms); diulang setelah layar aktif (T5b) |

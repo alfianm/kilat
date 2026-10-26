@@ -1,5 +1,6 @@
 //! Kilat: code editor ringan berbasis GPUI untuk macOS.
 
+mod editor_pane;
 mod file_tree;
 mod fonts;
 mod keymap;
@@ -20,16 +21,17 @@ fn main() -> Result<()> {
     let started = Instant::now();
     let _log_guard = logging::init()?;
 
-    let workspace_root = workspace_root_from_args(std::env::args_os().skip(1));
+    let args = parse_args(std::env::args_os().skip(1));
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
-        root = ?workspace_root,
+        root = ?args.root,
+        files = args.files.len(),
         "kilat start"
     );
 
     tracing::debug!(ms = started.elapsed().as_millis(), "logging siap");
     let config = load_config();
-    let workspace = workspace_root.and_then(|root| {
+    let workspace = args.root.and_then(|root| {
         Workspace::open(&root, config.settings.files.respect_gitignore)
             .inspect_err(|err| tracing::error!("gagal membuka workspace: {err}"))
             .ok()
@@ -44,7 +46,13 @@ fn main() -> Result<()> {
             fonts::apply_editor_font(&config.settings.editor, cx);
             tracing::debug!(ms = started.elapsed().as_millis(), "gpui_kit::init selesai");
 
-            if let Err(err) = root::open_main_window(workspace, started, cx) {
+            let init = root::MainWindowInit {
+                workspace,
+                files: args.files,
+                settings: config.settings,
+                started,
+            };
+            if let Err(err) = root::open_main_window(init, cx) {
                 tracing::error!("gagal membuka window: {err:#}");
                 cx.quit();
             }
@@ -54,21 +62,28 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Argumen pertama yang bukan flag dianggap folder workspace.
-fn workspace_root_from_args(args: impl Iterator<Item = std::ffi::OsString>) -> Option<PathBuf> {
-    args.map(PathBuf::from)
-        .find(|arg| !arg.to_string_lossy().starts_with('-'))
-        .and_then(|path| match path.canonicalize() {
-            Ok(path) if path.is_dir() => Some(path),
-            Ok(path) => {
-                tracing::warn!(path = %path.display(), "argumen bukan folder, diabaikan");
-                None
-            }
-            Err(err) => {
-                tracing::warn!(path = %path.display(), "path tidak bisa dibuka: {err}");
-                None
-            }
-        })
+/// Argumen command line: folder workspace (folder pertama) dan file yang
+/// langsung dibuka sebagai tab.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Args {
+    pub root: Option<PathBuf>,
+    pub files: Vec<PathBuf>,
+}
+
+fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> Args {
+    let mut parsed = Args::default();
+    for arg in args.map(PathBuf::from) {
+        if arg.to_string_lossy().starts_with('-') {
+            continue;
+        }
+        match arg.canonicalize() {
+            Ok(path) if path.is_dir() && parsed.root.is_none() => parsed.root = Some(path),
+            Ok(path) if path.is_file() => parsed.files.push(path),
+            Ok(path) => tracing::warn!(path = %path.display(), "argumen diabaikan"),
+            Err(err) => tracing::warn!(path = %arg.display(), "path tidak bisa dibuka: {err}"),
+        }
+    }
+    parsed
 }
 
 /// Settings dan keymap yang sudah dimuat (default kalau file rusak).
@@ -112,26 +127,34 @@ fn bind_global_keys(keymap: &Keymap, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::workspace_root_from_args;
+    use super::{Args, parse_args};
 
     #[test]
-    fn args_pick_existing_directory() {
-        let dir = std::env::temp_dir();
-        let root =
-            workspace_root_from_args(["--flag".into(), dir.clone().into_os_string()].into_iter());
-        assert_eq!(root, Some(dir.canonicalize().unwrap()));
+    fn args_pick_directory_and_files() {
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let file = std::env::current_exe().unwrap().canonicalize().unwrap();
+        let args = parse_args(
+            [
+                "--flag".into(),
+                dir.clone().into_os_string(),
+                file.clone().into_os_string(),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(
+            args,
+            Args {
+                root: Some(dir),
+                files: vec![file],
+            }
+        );
     }
 
     #[test]
-    fn args_ignore_missing_path_and_files() {
+    fn args_ignore_missing_paths() {
         assert_eq!(
-            workspace_root_from_args(["/tidak/ada/sama/sekali".into()].into_iter()),
-            None
-        );
-        let file = std::env::current_exe().unwrap();
-        assert_eq!(
-            workspace_root_from_args([file.into_os_string()].into_iter()),
-            None
+            parse_args(["/tidak/ada/sama/sekali".into()].into_iter()),
+            Args::default()
         );
     }
 }

@@ -1,0 +1,15 @@
+//! `kilat-editor`: editor kode di balik trait [`EditorBackend`] (ADR-2).
+//! Implementasi v1 memakai `EditorState`/`Editor` gpui-component; bagian lain
+//! Kilat hanya melihat trait ini sehingga backend bisa diganti tanpa menyentuh
+//! workspace, search, tema, atau config.
+
+mod backend;
+mod file;
+mod registry;
+
+pub use backend::{CodeEditorBackend, CursorPosition, EditorBackend, EditorOptions};
+pub use file::{HARD_LIMIT_BYTES, LoadError, LoadedFile, load_file};
+pub use registry::register_languages;
+
+#[cfg(test)]
+mod tests;

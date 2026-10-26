@@ -1,0 +1,25 @@
+[package]
+name = "kilat-editor"
+description = "Kilat: trait EditorBackend di atas CodeEditor gpui-component, muat file"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpui-kit = { workspace = true, features = ["tree-sitter"] }
+kilat-syntax.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui-pre-test = { package = "gpui-pre", version = "=0.3.10", features = ["test-support"] }
+tempfile.workspace = true
+
+[[test]]
+name = "scroll_frame"
+harness = false
+
+[lints]
+workspace = true

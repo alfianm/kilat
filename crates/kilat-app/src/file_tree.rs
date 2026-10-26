@@ -55,6 +55,14 @@ impl FileTreeView {
         this
     }
 
+    /// Tandai `path` sebagai entri terpilih (mengikuti tab aktif).
+    pub fn select(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.selected != path {
+            self.selected = path;
+            cx.notify();
+        }
+    }
+
     fn load_dir(&mut self, dir: PathBuf, parent_ignored: bool, cx: &mut Context<Self>) {
         let Some(workspace) = self.workspace.clone() else {
             return;
