@@ -17,7 +17,8 @@ pub fn hsla(color: ThemeRgba) -> Hsla {
     rgba(color.to_u32()).into()
 }
 
-/// Tema sesuai `settings.toml`: bawaan dulu, lalu `<config>/themes/<nama>.toml`.
+/// Tema sesuai `settings.toml`: bawaan dulu, lalu `<config>/themes/<nama>.toml`,
+/// lalu tema VS Code `<config>/themes/<nama>.json`.
 /// Tema yang tidak ditemukan/rusak dilaporkan di log dan diganti Kilat Dark.
 pub fn load(settings: &Settings, dir: Option<&ConfigDir>) -> KilatThemeData {
     let name = settings.theme.name.as_str();
@@ -83,9 +84,14 @@ fn load_user_theme(dir: &ConfigDir, name: &str) -> Result<KilatThemeData, ThemeE
     if !valid {
         return Err(ThemeError::Unknown(name.to_string()));
     }
-    let path = dir.root().join("themes").join(format!("{name}.toml"));
-    let source = fs::read_to_string(&path).map_err(|_| ThemeError::Unknown(name.to_string()))?;
-    KilatThemeData::parse(&source)
+    let themes = dir.root().join("themes");
+    if let Ok(source) = fs::read_to_string(themes.join(format!("{name}.toml"))) {
+        return KilatThemeData::parse(&source);
+    }
+    // Tema VS Code (JSON/JSONC) diimpor apa adanya (T16).
+    let source = fs::read_to_string(themes.join(format!("{name}.json")))
+        .map_err(|_| ThemeError::Unknown(name.to_string()))?;
+    kilat_theme::import_vscode(&source, name)
 }
 
 /// Pasang tema ke gpui-component dan simpan sebagai global [`KilatTheme`].
@@ -247,6 +253,22 @@ mod tests {
         assert_eq!(load(&settings, Some(&dir)).name, "kilat-dark");
         settings.theme.name = "tidak-ada".into();
         assert_eq!(load(&settings, Some(&dir)).name, "kilat-dark");
+    }
+
+    /// T16: tema VS Code di folder themes dipakai lewat `theme.name`.
+    #[test]
+    fn vscode_theme_json_is_imported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = kilat_config::ConfigDir::new(tmp.path());
+        std::fs::create_dir_all(tmp.path().join("themes")).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/themes/github-dark.json");
+        std::fs::copy(fixture, tmp.path().join("themes/github-dark.json")).unwrap();
+        let mut settings = Settings::default();
+        settings.theme.name = "github-dark".into();
+        let theme = load(&settings, Some(&dir));
+        assert_eq!(theme.name, "GitHub Dark");
+        assert!(highlight_theme(&theme).is_some());
     }
 
     #[test]

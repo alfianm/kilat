@@ -4,10 +4,14 @@
 //! satu warna per scope token (lihat `kilat_syntax::Scope`), dan warna kurung
 //! bergilir untuk bracket pair colorization.
 
+mod vscode;
+
 use std::{collections::BTreeMap, fmt, str::FromStr};
 
 use kilat_syntax::Scope;
 use serde::Deserialize;
+
+pub use vscode::import_vscode;
 
 /// Tema bawaan: `(nama, isi TOML)`.
 pub const BUILTIN_THEMES: &[(&str, &str)] =

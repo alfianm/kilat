@@ -144,7 +144,8 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: `.app` < 30 MB; startup < 300 ms; RAM idle sesuai target yang disetujui di G1
   - AC: hasil pengukuran dicatat di `docs/BASELINE.md` dengan tanggal dan commit
   - Depends on: T9, T10, T11, T13, T14
-- [ ] **T16 (stretch). Importer tema VS Code (`tokenColors` → scope Kilat)**
+- [x] **T16 (stretch). Importer tema VS Code (`tokenColors` → scope Kilat)**
+  - Selesai: `kilat_theme::import_vscode` (JSON/JSONC: komentar + koma menggantung) memetakan `colors` ke warna UI dan `tokenColors` ke 12 scope Kilat (kandidat scope TextMate per scope, selector awalan terpanjang, selector bertingkat dilewati); tema user `<config>/themes/<nama>.json` dipakai lewat `theme.name`. Test: One Dark Pro dan GitHub Dark (fixture resmi, MIT) terimpor dengan warna yang benar; scope tanpa aturan → foreground tanpa panic
   - AC: One Dark Pro dan GitHub Dark terimpor; scope yang tidak terpetakan jatuh ke foreground tanpa panic
   - Depends on: T9
 - [ ] **U-1. Upgrade `gpui-kit` + `gpui-pre` ke versi terbaru (ulangi tiap 4–6 minggu sebagai U-2, U-3, ...)**
@@ -207,6 +208,7 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T15): profiling menemukan siklus `Rc` task↔state di highlighter yang membuat instance lama tetap mem-parse (2× parse saat buka file); diperbaiki dengan `Weak`.
 - 2026-10-27 (T15): run pertama binary yang baru di-build selalu ~1,1–1,2 dtk (verifikasi code signature macOS untuk binary 28 MB yang belum pernah dijalankan); run berikutnya 183–237 ms. Dicatat sebagai `first_ms` di BASELINE.
 - 2026-10-27 (T15): job `cargo-deny` CI dipindah ke `ubuntu-latest` (action Docker), job utama tetap `macos-14` dan sekarang juga membangun `Kilat.app` lewat `script/bundle.sh` + cek ukuran < 30 MB.
+- 2026-10-27 (T16, ADR-6 diputuskan): format tema tetap TOML Kilat; tema VS Code didukung lewat importer (bukan format utama) karena pemetaan TextMate → 12 scope bersifat lossy (gaya per-bahasa dan selector bertingkat hilang). Fixture: One Dark Pro dari repo Binaryify/OneDark-Pro, GitHub Dark dari paket VSIX resmi di Open VSX (diekstrak, tanpa menjalankan kode). Warna kurung tetap dari `settings.toml` (default #FFD700/#DA70D6/#179FFF) walau tema VS Code punya `editorBracketHighlight.*`.
 
 ## Perubahan
 

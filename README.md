@@ -41,7 +41,7 @@ open target/release/bundle/macos/Kilat.app --args path/ke/project
 Tanpa argumen, window kosong terbuka; pakai Cmd+O untuk membuka folder.
 
 - Config: `~/Library/Application Support/Kilat/` (`settings.toml`, `keymap.toml`, `drafts/`,
-  `themes/<nama>.toml`). Dibuat otomatis dari default saat pertama jalan; `settings.toml`
+  `themes/<nama>.toml` atau tema VS Code `themes/<nama>.json`). Dibuat otomatis dari default saat pertama jalan; `settings.toml`
   dipantau dan diterapkan ulang tanpa restart. Override lokasi dengan `KILAT_CONFIG_DIR`.
 - Log: `~/Library/Logs/Kilat/kilat.log` (level `info`). Debug: `KILAT_LOG=debug`.
   Override lokasi dengan `KILAT_LOG_DIR`.
@@ -89,7 +89,7 @@ terlama 4,4 ms.
 | `kilat-editor` | trait `EditorBackend` di atas `CodeEditor` gpui-component, highlighter kilat-syntax, operasi edit baris, muat/simpan file |
 | `kilat-syntax` | registry 18 bahasa, grammar tree-sitter statis (Blade di-vendor), query, injection, pemetaan scope, bracket pair |
 | `kilat-search` | find/replace dalam file (regex, case), find in project (mesin ripgrep, streaming) |
-| `kilat-theme` | format tema TOML, tema bawaan "Kilat Dark" |
+| `kilat-theme` | format tema TOML, tema bawaan "Kilat Dark", importer tema VS Code |
 
 ## Status fitur
 
@@ -113,7 +113,7 @@ terlama 4,4 ms.
 | Packaging `Kilat.app` + verifikasi metrik | ✅ T15 |
 | Pemakaian harian 10 hari (G2) | ⏳ menunggu pemakaian oleh Alfian |
 | Scroll diukur di app sungguhan dengan layar aktif | ⏳ T5b |
-| Importer tema VS Code | ⏳ T16 (stretch) |
+| Importer tema VS Code (`themes/<nama>.json`) | ✅ T16 |
 
 Di luar scope v1: LSP, terminal, git panel, AI, extension, formatter (lihat PRD).
 
