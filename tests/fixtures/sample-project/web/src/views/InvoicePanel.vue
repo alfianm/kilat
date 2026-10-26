@@ -1,0 +1,21 @@
+<template>
+  <div class="invoice">
+    <h2>{{ title }}</h2>
+    <button @click="count++" :disabled="count > 10">Klik {{ count }}</button>
+    <ul v-if="items.length">
+      <li v-for="item in items" :key="item.id">{{ item.name }}</li>
+    </ul>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed } from "vue";
+
+const props = defineProps<{ title: string; items: { id: number; name: string }[] }>();
+const count = ref(0);
+const total = computed(() => props.items.length + count.value);
+</script>
+
+<style scoped>
+.invoice { display: flex; gap: 8px; color: #333; }
+</style>

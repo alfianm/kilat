@@ -1,0 +1,4 @@
+{
+  "name": "kilat/sample",
+  "require": {"php": "^8.3"}
+}

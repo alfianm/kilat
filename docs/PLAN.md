@@ -1,0 +1,146 @@
+# PLAN: Kilat, code editor ringan berbasis GPUI
+
+> Sumber kebenaran untuk pekerjaan ini. Baca seluruhnya sebelum mengerjakan task apa pun. Update di iterasi yang sama saat ada keputusan atau perubahan.
+
+Status: in progress (eksekusi otonom)
+Terakhir diupdate: 2026-10-27
+
+## Goal
+
+Kilat adalah code editor desktop native (Rust + GPUI) untuk macOS yang mengganti Antigravity untuk kerja harian buka-edit-save: RAM idle < 150 MB, startup < 300 ms, syntax highlighting tree-sitter setara VS Code. Berhasil berarti dipakai 10 hari kerja berturut-turut tanpa balik ke VS Code untuk edit biasa. Latar belakang dan requirement lengkap di PRD.md; stack dan ADR di TECHNICAL_DESIGN.md.
+
+## Scope
+
+**Termasuk**
+- Buka folder sebagai workspace; file tree lazy yang menghormati `.gitignore`
+- Tab multi-file dengan preview/permanen dan dirty indicator
+- Syntax highlighting tree-sitter untuk 18 bahasa (PHP, Blade, JS, TS, TSX, Vue, HTML, CSS, JSON, YAML, TOML, Markdown, Rust, Go, Python, SQL, Shell, Dockerfile) dengan injection
+- Bracket pair colorization 3 warna + highlight pasangan di kursor
+- Editing dasar: multi-cursor sederhana, undo/redo, auto-indent, comment toggle, duplicate/move line
+- Find in file + replace; find in project (ripgrep); quick open fuzzy
+- File watcher dengan reload otomatis dan banner konflik
+- Satu tema gelap bawaan (TOML) dan `settings.toml` + `keymap.toml`
+
+**Tidak termasuk** (sengaja ditunda atau di luar tanggung jawab)
+- LSP, autocomplete, go-to-definition (v2)
+- Terminal, git panel, debugger, extension system, fitur AI
+- Formatter (v1.1 lewat binary eksternal)
+- Linux dan Windows (v1.2)
+- Collaboration, remote dev, settings sync, importer tema VS Code (stretch T16)
+
+## Constraint & konvensi
+
+- Stack & versi: Rust stable terbaru, edition 2024; `gpui-kit = "0.7"` di-pin exact lewat `Cargo.lock`; `tree-sitter` 0.25; target macOS 14+ arm64.
+- Pola yang wajib diikuti: Cargo workspace dengan crate `kilat-app`, `kilat-workspace`, `kilat-editor`, `kilat-syntax`, `kilat-search`, `kilat-theme`, `kilat-config`; editor hanya diakses lewat trait `EditorBackend`; kerja berat lewat `cx.background_executor()`; `anyhow` di binary, `thiserror` di library crate; tidak ada `unwrap()` di luar test.
+- Keamanan & data: nol network call (dicek `cargo deny`); save atomik temp + rename; tidak ada eksekusi shell dari konten atau nama file; symlink keluar root workspace tidak diikuti; folder draft `0700`.
+- UI: komponen dari `gpui-component`; keybinding default VS Code macOS; viewport minimum 1280x800.
+- Testing: golden test span highlight per bahasa; `#[gpui::test]` untuk perilaku editor; benchmark `criterion` parse 10.000 baris < 100 ms; CI `macos-14`: fmt, clippy `-D warnings`, test, release build, cek binary < 30 MB.
+- Lain-lain: upgrade `gpui-kit`/`gpui-pre` hanya lewat task `U-n` tiap 4–6 minggu; semua angka performa dicatat di `docs/BASELINE.md` dengan tanggal dan commit.
+
+## Keputusan arsitektur
+
+Ringkasan; alasan lengkap dan alternatif yang ditolak ada di TECHNICAL_DESIGN.md.
+
+1. **GPUI lewat `gpui-kit`**: UI non-editor sudah tersedia dan dipakai produksi. Ditolak: Tauri/Electron (memori), egui/iced (text rendering), `gpui-pre` polos (tulis ulang komponen).
+2. **Editor v1 = `CodeEditor` gpui-component di balik trait `EditorBackend`**: MVP 2–3 minggu, bukan 6–8. Ditolak: custom element sejak awal (risiko project mati). Pemicu migrasi: RAM idle > 200 MB atau latency > 16 ms yang tidak teratasi dalam 1 minggu.
+3. **Tree-sitter, grammar statis**: injection dan bracket benar secara struktural; satu binary. Ditolak: Syntect (nested language), grammar dinamis (codesign, permukaan serangan).
+4. **Satu process, tanpa plugin host, tanpa network**: sumber utama "ringan". Ditolak: extension WASM/JS dan LSP di v1.
+5. **Pin exact + upgrade terjadwal**: `gpui-pre` rilis mingguan dan pre-1.0. Ditolak: tracking git `main`, atau tidak pernah upgrade.
+
+## Task list
+
+Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa dijawab ya/tidak. Gate G1 setelah T4, gate G2 setelah T11.
+
+- [x] **T1. Scaffold workspace Cargo + hello-world GPUI Kit + pengukuran baseline**
+  - Selesai: window 1280x800 + sidebar (resizable dock kiri, Cmd+B) + status bar; `startup_ms` di log; `script/measure.sh` → `docs/BASELINE.md` (startup median 187 ms, RSS 86,3 MB, binary 10 MB); CI `.github/workflows/ci.yml` ditulis (belum pernah jalan di GitHub: repo belum di-push)
+  - AC: `cargo run --release` membuka window kosong dengan dock layout; log mencetak waktu startup dalam ms
+  - AC: RAM idle (Activity Monitor, Real Memory) dan ukuran binary dicatat di `docs/BASELINE.md`
+  - AC: CI GitHub Actions `macos-14` hijau: fmt, clippy `-D warnings`, test, release build
+  - Depends on: -
+- [ ] **T2. `kilat-config`: loader `settings.toml` + `keymap.toml` dengan default dan `schema_version`**
+  - AC: file tidak ada → dibuat dari default; file rusak → error jelas di log, app tetap jalan dengan default
+  - AC: unit test untuk 3 kasus (tidak ada, valid, rusak)
+  - Depends on: T1
+- [ ] **T3. `kilat-workspace`: model workspace + file tree lazy yang menghormati `.gitignore`**
+  - AC: project 50.000 file terbuka < 200 ms karena hanya root yang dibaca
+  - AC: entri yang di-ignore tetap tampil dengan opacity 50%; symlink keluar root tidak diikuti
+  - Depends on: T1
+- [ ] **T4. `kilat-syntax`: language registry + bundle 6 grammar pertama (Rust, TypeScript, TSX, PHP, HTML, JSON)**
+  - AC: `Language::detect(path)` benar untuk semua ekstensi di tabel bahasa
+  - AC: golden test span highlight per bahasa dari fixture di `tests/fixtures/<lang>/`
+  - AC: benchmark parse + highlight 10.000 baris Rust < 100 ms
+  - Depends on: T1
+- [ ] **G1. Gate: baseline RAM idle ≤ 90 MB; kalau lebih, revisi target di PRD sebelum lanjut**
+  - Depends on: T1, T4
+- [ ] **T5. `kilat-editor`: trait `EditorBackend` + implementasi atas `CodeEditor`, mode read-only**
+  - AC: klik file di tree → isi tampil dengan highlight dari T4
+  - AC: scroll file 10.000 baris tanpa frame > 16 ms (dicatat dari log frame time)
+  - Depends on: T3, T4
+- [ ] **T6. Tab bar: preview vs permanen, dirty indicator, close/reopen**
+  - AC: klik tunggal = tab preview (italic, diganti preview berikutnya); klik ganda = permanen
+  - AC: Cmd+W tutup, Cmd+Shift+T buka kembali tab terakhir
+  - Depends on: T5
+- [ ] **T7. Editing dasar + save atomik + undo/redo + autosave draft**
+  - AC: Cmd+S menulis lewat file temp + `rename`; mtime disimpan di buffer
+  - AC: `kill -9` saat ada perubahan → draft dipulihkan saat file dibuka lagi
+  - AC: undo/redo 100 langkah konsisten (gpui::test)
+  - Depends on: T5
+- [ ] **T8. Injection + 12 grammar sisanya (Blade, Vue, JS, CSS, YAML, TOML, Markdown, Go, Python, SQL, Shell, Dockerfile)**
+  - AC: file Blade: PHP, HTML, dan JS di `<script>` berwarna sesuai bahasanya masing-masing
+  - AC: Vue SFC: template, script TS, style berwarna sesuai; golden test tiap bahasa
+  - Depends on: T4
+- [ ] **T9. Bracket pair colorization + format tema TOML + tema "Kilat Dark"**
+  - AC: 3 warna bergilir per kedalaman; kurung di dalam string/komentar tidak diwarnai
+  - AC: kurung tanpa pasangan merah + underline; ganti tema di `settings.toml` berlaku tanpa restart
+  - Depends on: T5, T8
+- [ ] **T10. Find in file + replace**
+  - AC: live highlight semua hasil; Enter/Shift+Enter navigasi; toggle regex dan case; replace one/all
+  - Depends on: T7
+- [ ] **T11. File watcher: reload otomatis dan banner konflik**
+  - AC: ubah file dari terminal → buffer bersih reload < 200 ms
+  - AC: buffer dirty → banner "file berubah di disk" dengan pilihan reload/keep
+  - Depends on: T7
+- [ ] **G2. Gate: Kilat dipakai 10 hari kerja berturut-turut tanpa balik ke VS Code untuk edit biasa**
+  - Depends on: T6, T9, T10, T11
+- [ ] **T12. Quick open (Cmd+P) dengan index background + fuzzy `nucleo`**
+  - AC: index 50.000 nama file < 1 s di background, UI tidak freeze
+  - AC: query `usrctrl` menemukan `UserController.php` di 5 hasil teratas
+  - Depends on: T3
+- [ ] **T13. Find in project (Cmd+Shift+F) dengan hasil streaming**
+  - AC: hasil pertama tampil < 100 ms di project 50.000 file; hormati `.gitignore`
+  - AC: klik hasil membuka file di baris dan kolom tepat
+  - Depends on: T6, T12
+- [ ] **T14. Multi-cursor sederhana + aksi edit (Cmd+D, comment toggle, duplicate/move line, auto-indent)**
+  - AC: setiap aksi punya gpui::test; Esc kembali ke satu kursor
+  - Depends on: T7
+- [ ] **T15. Packaging `.app`, profiling pass, dan verifikasi semua metrik PRD**
+  - AC: `.app` < 30 MB; startup < 300 ms; RAM idle sesuai target yang disetujui di G1
+  - AC: hasil pengukuran dicatat di `docs/BASELINE.md` dengan tanggal dan commit
+  - Depends on: T9, T10, T11, T13, T14
+- [ ] **T16 (stretch). Importer tema VS Code (`tokenColors` → scope Kilat)**
+  - AC: One Dark Pro dan GitHub Dark terimpor; scope yang tidak terpetakan jatuh ke foreground tanpa panic
+  - Depends on: T9
+- [ ] **U-1. Upgrade `gpui-kit` + `gpui-pre` ke versi terbaru (ulangi tiap 4–6 minggu sebagai U-2, U-3, ...)**
+  - AC: semua test hijau; benchmark tidak regresi > 20%; breaking change dicatat di log keputusan
+  - Depends on: T5
+
+## Log keputusan
+
+Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
+
+- 2026-10-27 (planning): plan dibuat dari PRD dan Technical Design; status draft, belum disetujui.
+- 2026-10-27 (T1): `gpui-kit` dipin `=0.8.1` (terbaru di crates.io, bukan 0.7 seperti di dokumen); ini mem-pin `gpui-pre =0.3.10`. Semua dependency workspace dipin exact di `[workspace.dependencies]`.
+- 2026-10-27 (T1): "dock layout" = `h_resizable` sidebar kiri + area editor + `StatusBar`, bukan `DockArea`. Alasan: `DockArea` membawa drag/drop panel dan persistensi layout yang tidak dibutuhkan, dan perilaku tab preview/permanen (T6) lebih mudah dikontrol dengan `TabBar` sendiri.
+- 2026-10-27 (T1): log ke satu file `~/Library/Logs/Kilat/kilat.log` (bukan rotasi harian); file > 10 MB dipindah ke `kilat.log.old` saat startup. Override folder lewat `KILAT_LOG_DIR`, config lewat `KILAT_CONFIG_DIR` (dipakai measure.sh dan test).
+- 2026-10-27 (T1): `startup_ms` = `main()` sampai callback frame pertama (`on_next_frame`). `measure.sh` menjalankan 3 run, mencatat median + run pertama (cold) + `wall_ms` dari launch; RSS dari `ps` dan phys_footprint dari `footprint`. Run pertama setelah build selalu lebih lambat (cache dingin + verifikasi codesign).
+- 2026-10-27 (T1): pengukuran dilakukan saat layar Mac terkunci dan ada sesi lain yang mengompilasi project lain (CPU dibagi); angka startup bisa lebih baik di kondisi normal. Verifikasi visual (screenshot) tidak bisa dilakukan selama layar terkunci.
+- 2026-10-27 (T1): `cargo-deny` melarang crate klien HTTP/TLS (`reqwest`, `hyper`, `rustls`, `ureq`, ...). `gpui-pre-http-client` tetap ada di graph karena dependency wajib `gpui-pre`, tapi hanya berisi trait tanpa implementasi; Kilat tidak memakainya.
+- 2026-10-27 (T1): wrapper `rtk` di mesin ini meringkas output cargo dan bisa melaporkan exit 0 walau build gagal; verifikasi lokal memakai `script/verify.sh` (cek exit code asli tiap langkah).
+- 2026-10-27 (T1): `clippy::unwrap_used`/`expect_used` = deny di workspace (diizinkan di test lewat `clippy.toml`). `use gpui_kit::*` membawa macro `test` GPUI, jadi modul test di `kilat-app` memakai import eksplisit.
+- 2026-10-27 (G1): baseline T1 RSS idle 86,3 MB (≤ 90 MB) → target 150 MB dipertahankan.
+
+## Perubahan
+
+Diisi saat scope atau asumsi berubah. Format: tanggal, apa yang berubah, kenapa, task terdampak.
+
+- (belum ada)

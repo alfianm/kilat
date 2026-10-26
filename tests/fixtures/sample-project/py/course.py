@@ -1,0 +1,21 @@
+"""Modul course."""
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Course:
+    id: int
+    name: str
+    tags: list[str] = field(default_factory=list)
+
+    def label(self) -> str:
+        return f"{self.id}: {self.name}"
+
+
+def group_by_tag(items: list[Course]) -> dict[str, list[Course]]:
+    groups: dict[str, list[Course]] = {}
+    for item in items:
+        for tag in item.tags:
+            groups.setdefault(tag, []).append(item)
+    return groups

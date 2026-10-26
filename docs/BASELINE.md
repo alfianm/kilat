@@ -1,0 +1,14 @@
+# BASELINE: pengukuran performa Kilat
+
+Ditulis otomatis oleh `script/measure.sh` (release build, macOS arm64).
+
+- `startup_ms`: median dari N run (default 3): `main()` sampai callback frame pertama (log internal).
+- `first_ms`: run pertama (cache paling dingin).
+- `wall_ms`: dari proses diluncurkan oleh script sampai frame pertama (termasuk exec + dyld).
+- `rss_mb`: `ps -o rss=` setelah idle beberapa detik (Real Memory).
+- `footprint_mb`: `footprint -p` phys_footprint (kolom Memory di Activity Monitor).
+- `binary_mb` / `app_mb`: ukuran `target/release/kilat` dan `Kilat.app`.
+
+| tanggal | commit | startup_ms | first_ms | wall_ms | rss_mb | footprint_mb | binary_mb | app_mb | tab | catatan |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-10-27 01:38 | uncommitted+dirty | 187 | 513 | 199 | 86.3 | 44.0 | 10.0 | n/a | 0 | T1 window kosong + sidebar; layar terkunci, CPU dibagi build lain |
