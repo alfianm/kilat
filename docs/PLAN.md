@@ -149,6 +149,7 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: One Dark Pro dan GitHub Dark terimpor; scope yang tidak terpetakan jatuh ke foreground tanpa panic
   - Depends on: T9
 - [ ] **U-1. Upgrade `gpui-kit` + `gpui-pre` ke versi terbaru (ulangi tiap 4–6 minggu sebagai U-2, U-3, ...)**
+  - Terjadwal (bukan bagian v1): per 2026-10-27 Kilat sudah memakai versi terbaru (`gpui-kit` 0.8.1 / `gpui-pre` 0.3.10). Jalankan `script/verify.sh` + `script/perf-tests.sh` setelah upgrade
   - AC: semua test hijau; benchmark tidak regresi > 20%; breaking change dicatat di log keputusan
   - Depends on: T5
 
@@ -209,6 +210,7 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T15): run pertama binary yang baru di-build selalu ~1,1–1,2 dtk (verifikasi code signature macOS untuk binary 28 MB yang belum pernah dijalankan); run berikutnya 183–237 ms. Dicatat sebagai `first_ms` di BASELINE.
 - 2026-10-27 (T15): job `cargo-deny` CI dipindah ke `ubuntu-latest` (action Docker), job utama tetap `macos-14` dan sekarang juga membangun `Kilat.app` lewat `script/bundle.sh` + cek ukuran < 30 MB.
 - 2026-10-27 (T16, ADR-6 diputuskan): format tema tetap TOML Kilat; tema VS Code didukung lewat importer (bukan format utama) karena pemetaan TextMate → 12 scope bersifat lossy (gaya per-bahasa dan selector bertingkat hilang). Fixture: One Dark Pro dari repo Binaryify/OneDark-Pro, GitHub Dark dari paket VSIX resmi di Open VSX (diekstrak, tanpa menjalankan kode). Warna kurung tetap dari `settings.toml` (default #FFD700/#DA70D6/#179FFF) walau tema VS Code punya `editorBracketHighlight.*`.
+- 2026-10-27 (akhir): pengukuran akhir di f9b898e: startup median 186 ms, RSS 127 MB (footprint 69 MB) dengan 3 tab, `Kilat.app` 28,0 MB; headless: highlight 10.000 baris 74 ms, buka+highlight 92 ms (margin ke 100 ms tipis, bervariasi 83–92 ms karena CPU dibagi proses lain), scroll terlama 1,2 ms, ketik terlama 4,8 ms.
 
 ## Perubahan
 

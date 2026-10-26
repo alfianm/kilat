@@ -16,3 +16,4 @@ Ditulis otomatis oleh `script/measure.sh` (release build, macOS arm64).
 | 2026-10-27 02:58 | ecef07d+dirty | 187 | 601 | 198 | 99.7 | 49.0 | 27.1 | n/a | 3 | T8: 18 bahasa + injection; 3 tab |
 | 2026-10-27 04:04 | 429fe02+dirty | 208 | 1206 | 221 | 108.1 | 70.0 | 28.0 | 27.9 | 3 | T15: .app cargo-packager, highlighter kilat-syntax; 3 tab (Rust 10k, Blade, Vue) |
 | 2026-10-27 04:04 | 429fe02+dirty | 183 | 237 | 193 | 127.1 | 68.0 | 28.0 | 27.9 | 3 | T15 ulang (binary sudah pernah diluncurkan); 3 tab |
+| 2026-10-27 04:11 | f9b898e | 186 | 602 | 197 | 127.2 | 69.0 | 28.0 | 28.0 | 3 | akhir (T16): 3 tab Rust 10k + Blade + Vue |
