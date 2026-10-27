@@ -31,6 +31,18 @@ cargo packager -p kilat-app --release   # → target/release/bundle/macos/Kilat.
 script/bundle.sh                        # alternatif tanpa cargo-packager (dipakai CI)
 ```
 
+## Installer DMG
+
+```sh
+script/dmg.sh              # build + Kilat.app + DMG → target/release/bundle/dmg/Kilat-<versi>-arm64.dmg
+script/dmg.sh --no-build   # pakai Kilat.app yang sudah ada
+```
+
+Buka DMG lalu seret `Kilat.app` ke `Applications`. App hanya ditandatangani ad-hoc (belum
+notarisasi Apple), jadi di Mac lain yang mengunduh DMG ini macOS akan memblokir pembukaan pertama:
+buka System Settings → Privacy & Security → "Open Anyway" (atau
+`xattr -dr com.apple.quarantine /Applications/Kilat.app`). Notarisasi butuh Apple Developer ID.
+
 ## Install
 
 ```sh

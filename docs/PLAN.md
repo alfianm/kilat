@@ -156,6 +156,10 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: ikon panel kiri di samping tombol window membuka/menutup sidebar (sama dengan Cmd+B), tooltip menampilkan shortcut; drag dan double-click title bar tetap seperti macOS
   - Selesai: title bar digambar sendiri (`TitleBar` gpui-component, `appears_transparent`, judul di tengah); tombol ikon Lucide `panel-left` (seperti ikon sidebar Finder/Xcode) dengan latar halus saat sidebar terbuka. Test gpui: klik tombol menutup/membuka sidebar, Cmd+B tetap jalan. Dicek di app sungguhan: klik CGEvent membuka/menutup sidebar, double-click tombol tidak memperbesar window, double-click area kosong tetap zoom
   - Depends on: T1, T14b
+- [x] **T19. Installer DMG** (permintaan Alfian)
+  - AC: satu perintah menghasilkan DMG berisi `Kilat.app` + shortcut `/Applications`, tanpa unduhan saat build
+  - Selesai: `script/dmg.sh` (hdiutil, format ULFO/lzfse, `hdiutil verify`), DMG 8,1 MB untuk app 28 MB; dicek dengan mount read-only: codesign app di dalamnya valid dan binary sama dengan versi terpasang
+  - Depends on: T15
 - [ ] **U-1. Upgrade `gpui-kit` + `gpui-pre` ke versi terbaru (ulangi tiap 4–6 minggu sebagai U-2, U-3, ...)**
   - Terjadwal (bukan bagian v1): per 2026-10-27 Kilat sudah memakai versi terbaru (`gpui-kit` 0.8.1 / `gpui-pre` 0.3.10). Jalankan `script/verify.sh` + `script/perf-tests.sh` setelah upgrade
   - AC: semua test hijau; benchmark tidak regresi > 20%; breaking change dicatat di log keputusan
@@ -222,6 +226,7 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T17): dokumen didaftarkan dengan rank `Alternate` untuk `public.text`/`public.source-code`/turunannya plus `public.data` (supaya `.vue`, `.toml`, `.env` yang tidak punya UTI teks tetap muncul di "Open With"); konsekuensinya Kilat juga ditawarkan untuk file biner, yang ditolak dengan pesan non-UTF-8 seperti biasa. Folder (`public.folder`, role Viewer) untuk drop ke ikon Dock. Nama aksi keymap tetap `open_folder` (kompatibel dengan `keymap.toml` lama) walau Cmd+O sekarang juga menerima file.
 - 2026-10-27 (T17): file yang dibuka dari luar workspace tetap tidak dipantau watcher (sama dengan argumen CLI, lihat T11); konflik tertangkap saat save. Window tanpa folder tidak punya Cmd+P / find in project.
 - 2026-10-27 (T18): tombol sidebar ditaruh di title bar (konvensi macOS: Finder, Xcode, Notes), bukan di status bar: percobaan pertama di status bar menghasilkan ikon 12 px yang mudah terlewat. Konsekuensi: title bar sistem diganti `TitleBar` gpui-component (judul window tetap diset untuk menu Window/Mission Control). `Button` gpui-component tidak menghentikan propagasi mouse, jadi tombol dibungkus elemen yang menghentikan mouse down supaya klik tidak menggeser window dan double-click tidak memicu zoom.
+- 2026-10-27 (T19): DMG dibuat dengan `hdiutil` langsung, bukan format `dmg` cargo-packager, karena cargo-packager mengunduh script `create-dmg` dari GitHub saat build dan mengatur jendela lewat AppleScript Finder (butuh izin Automation). Tanpa background/posisi ikon kustom. App tetap ad-hoc signed tanpa notarisasi (butuh Apple Developer ID), jadi Gatekeeper memblokir pembukaan pertama di Mac lain.
 
 ## Perubahan
 
