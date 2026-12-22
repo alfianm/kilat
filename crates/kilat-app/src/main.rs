@@ -11,6 +11,8 @@ mod project_search;
 mod quick_open;
 mod root;
 mod theme;
+#[cfg(test)]
+mod ui_shots;
 
 use std::{path::PathBuf, time::Instant};
 

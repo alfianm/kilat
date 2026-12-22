@@ -2,8 +2,9 @@
 
 > Sumber kebenaran untuk pekerjaan ini. Baca seluruhnya sebelum mengerjakan task apa pun. Update di iterasi yang sama saat ada keputusan atau perubahan.
 
-Status: v1 selesai dibangun (T1–T15); menunggu G2 (pemakaian harian) dan T5b (ukur scroll di layar aktif)
-Terakhir diupdate: 2026-10-27
+Status: disetujui (2026-12-23)
+Keterangan: rencana T20–T31 disetujui user, dikerjakan satu task lalu berhenti untuk diperiksa. v1 (T1–T19) selesai dibangun; menunggu G2 (pemakaian harian) dan T5b (ukur scroll di layar aktif)
+Terakhir diupdate: 2026-12-23
 
 ## Goal
 
@@ -36,6 +37,9 @@ Kilat adalah code editor desktop native (Rust + GPUI) untuk macOS yang mengganti
 - UI: komponen dari `gpui-component`; keybinding default VS Code macOS; viewport minimum 1280x800.
 - Testing: golden test span highlight per bahasa; `#[gpui::test]` untuk perilaku editor; benchmark `criterion` parse 10.000 baris < 100 ms; CI `macos-14`: fmt, clippy `-D warnings`, test, release build, cek binary < 30 MB.
 - Lain-lain: upgrade `gpui-kit`/`gpui-pre` hanya lewat task `U-n` tiap 4–6 minggu; semua angka performa dicatat di `docs/BASELINE.md` dengan tanggal dan commit.
+- Perintah verifikasi (level dasar): `script/verify.sh` (fmt, clippy, test, build release); selama iterasi `SKIP_RELEASE=1 script/verify.sh`. Level perf: `script/perf-tests.sh`, ditambah `script/measure.sh` di T31. Gambar uji tampilan (T20): `cargo test -p kilat-app -- --ignored ui_shots` menulis `target/ui-shots/*.png`.
+- Efek samping verifikasi: build memakai CPU penuh; `script/measure.sh` membuka dan menutup window Kilat; `script/perf-tests.sh` menulis baris baru ke `docs/BASELINE_SCROLL.md`.
+- Git: commit otomatis per task: tidak
 
 ## Keputusan arsitektur
 
@@ -46,6 +50,22 @@ Ringkasan; alasan lengkap dan alternatif yang ditolak ada di TECHNICAL_DESIGN.md
 3. **Tree-sitter, grammar statis**: injection dan bracket benar secara struktural; satu binary. Ditolak: Syntect (nested language), grammar dinamis (codesign, permukaan serangan).
 4. **Satu process, tanpa plugin host, tanpa network**: sumber utama "ringan". Ditolak: extension WASM/JS dan LSP di v1.
 5. **Pin exact + upgrade terjadwal**: `gpui-pre` rilis mingguan dan pre-1.0. Ditolak: tracking git `main`, atau tidak pernah upgrade.
+6. **Navigasi satu kolom, tanpa title bar, tab bar, dan status bar** (2026-12-23, menggantikan tata letak ala VS Code di PRD): ruang di luar kolom kiri sepenuhnya untuk kode. Ditolak: tab mendatar + status bar ("Usulan pertama"), karena aksen, tree tanpa ikon, kolom cari di judul, dan kerapatannya tidak cocok menurut user.
+7. **Warna baru masuk format tema sebagai field opsional**: tema TOML user dan tema VS Code yang sudah ada tetap terbaca. Ditolak: warna ditulis langsung di kode (tema lain jadi campur aduk) dan field wajib (tema user berhenti terbaca).
+
+## Tampilan "Arah baru" (acuan T20–T31)
+
+Arah dipilih user pada 2026-12-23 dari [kanvas Mockup UI Kilat](https://claude.ai/artifact/L22P1CcMgzoXAjt288yjw6#artboard-Arah-Baru) (hanya bisa dibuka pemiliknya). Nilai di bawah ini yang mengikat; kanvas dipakai untuk melihat susunannya.
+
+- **Susunan:** kolom kiri berisi nama folder, Cari file, Cari di project, Terbuka, dan File. Isi title bar, tab bar, dan status bar pindah ke baris atas 44 px: tombol window dan nama folder di kiri; nama file, folder, posisi kursor, dan bahasa di kanan.
+- **Tanda menyala:** file aktif ditandai kotak kecil berwarna aksen di belakang tanda bahasanya, di daftar Terbuka, baris atas, dan palet. Baris aktif di daftar Terbuka sewarna halaman kode.
+- **Warna Kilat Dark yang berubah:** `sidebar` #1B1E24, `muted` #9AA1AE, `gutter` #8C94A3, `gutter_active` #E6EAF2, `accent` #D6E4FF.
+- **Warna baru:** `strong` #E6EAF2 (nama file aktif, judul), `row_active` #23272F, `row_hover` #262A32, `raised` #3A404D (baris terpilih di palet, pemberitahuan), `field_border` #747C91, `match` #434A59, `match_text` #F0F2F5, `guide` #343A45. Tulisan di atas aksen memakai `sidebar`.
+- **Ukuran:** baris 28 px dengan teks 14 px; kode 14 px dengan tinggi baris 21 px (bawaan editor); judul bagian 28 px dengan teks 12 px; sidebar awal 272 px dan tetap bisa digeser; tanda 20 px di baris, 22 px di baris atas; kolom nomor baris 44 px + jarak 20 px; palet 640 px atau lebar window dikurangi 24 px, 56 px dari atas, baris 32 px.
+- **Tanda bahasa** (warna mengikuti scope sintaks tema): PHP `$` keyword, Blade `@` tag, Rust `&` constant, Python `>>` type, Go `:=` operator, TypeScript `TS` function, TSX `<>` function, Vue `V` string, JSON `{}` type, Markdown `#` foreground, Dockerfile `≡` function, lainnya `*` muted. Usulan, belum ada di mockup: JavaScript `JS` type, HTML `</` tag, CSS `::` function, YAML `:` operator, TOML `[]` constant, SQL `%` keyword, Shell `>_` string.
+- **Perilaku baru yang ikut dari mockup:** "Terakhir dibuka" dan `:baris` di Cmd+P; panah, Enter, dan warna sintaks di hasil pencarian project; tombol File baru dan Folder baru di sidebar; tombol "Buka lagi file yang ditutup"; tombol "Simpan" di pemberitahuan draft.
+- **Tidak termasuk:** mengetik nama file baru langsung di tree (tetap lewat dialog yang ada); pilihan aksen lain, ikon file, dan ukuran Rapat (di kanvas hanya pembanding); tema terang; mengurutkan file terbuka dengan drag.
+- **Risiko:** (1) Per 2026-12-23 folder `target/` tidak ada, sebagian dependency tidak ada di cache Cargo, dan Rust di mesin ini (1.100.1, 2026-11-25) lebih baru dari saat T19. Jalankan `script/verify.sh` pada kode sekarang sebelum T20; kalau merah, perbaiki terpisah dulu. (2) `Kilat.app` 28,0 MB dari batas 30 MB: jangan menambah crate atau font ke binary. (3) Saat sidebar disembunyikan, daftar file terbuka ikut tersembunyi; berpindah file lewat Cmd+P atau Cmd+Option+→/←.
 
 ## Task list
 
@@ -160,10 +180,106 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - AC: satu perintah menghasilkan DMG berisi `Kilat.app` + shortcut `/Applications`, tanpa unduhan saat build
   - Selesai: `script/dmg.sh` (hdiutil, format ULFO/lzfse, `hdiutil verify`), DMG 8,1 MB untuk app 28 MB; dicek dengan mount read-only: codesign app di dalamnya valid dan binary sama dengan versi terpasang
   - Depends on: T15
+- [x] **T20. Gambar uji tampilan tanpa merekam layar** (S)
+  - AC1: satu perintah menggambar window utama dengan `tests/fixtures/sample-project` pada 640×400, 1280×800, dan 1920×1080 ke `target/ui-shots/*.png`, tanpa membuka window dan tanpa izin rekam layar
+  - AC2: hanya menambah dev-dependency `gpui-pre-platform`/`gpui-pre-apple` 0.3.10 (sudah ada di `Cargo.lock`) dengan fitur `test-support`; hasil `cargo tree -e normal -p kilat-app` sama sebelum dan sesudah
+  - Catatan: percobaan. Kalau tidak jalan dalam anggaran S, berhenti dan laporkan; task lain tetap bisa dikerjakan dan tampilannya dicek user di aplikasi
+  - Verifikasi: dasar
+  - Depends on: -
+  <details><summary>4 verifikasi lulus · review lulus · 4 file</summary><pre>
+  - Bukti: {"head":"d294d5664b83cd6b03b76524b62f32ffe7b75757","checks":{"script/verify.sh":{"outcome":"pass","result":"Kondisi akhir: fmt, clippy, 152 test, dan build release lulus. Dua putaran sebelumnya gagal hanya di test waktu kilat-syntax saat mesin sibuk; dicatat di daftar flaky","at":"2026-12-22T23:23:34Z"},"cargo test -p kilat-app -- --ignored ui_shots":{"outcome":"pass","result":"AC1 pada kondisi akhir: tiga PNG tertulis berukuran 2x window, dan isinya sama untuk enam nilai SEED","at":"2026-12-22T23:23:34Z"},"cargo tree --locked -e normal,features -p kilat-app":{"outcome":"pass","result":"AC2 pada kondisi akhir: keluaran sama persis dengan sebelum T20, 6224 baris","at":"2026-12-22T23:23:35Z"},"cargo deny --offline check bans licenses sources":{"outcome":"pass","result":"bans, licenses, sources ok pada kondisi akhir","at":"2026-12-22T23:23:35Z"}},"review":{"tree":"449cd656d87a09198a13e2fa08766c4d9aa46f11","verdict":"pass","note":"Reviewer terpisah, review awal dan re-review 1/2: AC1 dan AC2 lulus, 152 test hijau, tanpa blocker; tree akhir dikonfirmasi","files":["Cargo.lock","crates/kilat-app/Cargo.toml","crates/kilat-app/src/main.rs","crates/kilat-app/src/ui_shots.rs"],"at":"2026-12-22T23:24:11Z"}}
+  </pre></details>
+
+  - Durasi: dev 14m, review 9m42s; total 24m (terukur 1426s) — aktif ~1447s, jeda 0s, tidak diketahui 0s
+- [ ] **T21. Warna Arah baru di tema** (S)
+  - AC1: tema `kilat-dark` memuat semua warna di acuan; kolom kiri, tulisan redup, dan nomor baris di aplikasi memakainya
+  - AC2: tema TOML tanpa warna baru dan tema VS Code (fixture One Dark Pro, GitHub Dark) tetap terbaca; warna baru jatuh ke `foreground`, `line_highlight`, `selection`, `muted`, atau `border` tema itu (test)
+  - AC3: test kontras Kilat Dark: tulisan antarmuka ≥ 4,5:1; garis kolom isian dan tanda bahasa ≥ 3:1
+  - Verifikasi: dasar
+  - Depends on: -
+- [ ] **T22. Tree dengan tanda bahasa dan garis indentasi** (M)
+  - AC1: 18 bahasa dan "lainnya" punya tanda 1–2 karakter dengan warna dari scope tema (test untuk semua bahasa terdaftar)
+  - AC2: baris 28 px dengan teks 14 px, ikon folder buka/tutup tanpa chevron, garis indentasi per tingkat, file aktif `row_active`; entri di-ignore tetap 50% dan symlink keluar root tetap bisa dibedakan
+  - AC3: judul bagian "File" punya tombol File baru dan Folder baru yang menjalankan aksi yang sama dengan menu konteks; menu konteks tidak berubah
+  - Verifikasi: dasar
+  - Depends on: T21
+- [ ] **T23. Baris atas 44 px menggantikan title bar dan status bar** (M)
+  - AC1: kiri berisi tombol window, nama folder, dan tombol sidebar; kanan berisi tanda menyala, nama file, titik belum disimpan, folder, "Baris x, kolom y" yang mengikuti kursor, bahasa, dan "hanya baca" untuk file read-only
+  - AC2: menggeser area kosong memindahkan window dan klik ganda mengikuti setelan macOS; klik tombol tidak memicu keduanya; klik posisi kursor membuka Ke Baris
+  - AC3: saat sidebar disembunyikan, tombol window dan tombol sidebar pindah ke kanan tanpa tumpang tindih; layar penuh tidak menyisakan ruang kosong untuk tombol window
+  - AC4: di lebar 640 px, posisi kursor dan bahasa hilang lebih dulu sebelum nama file terpotong
+  - AC5: mengetik di file 10.000 baris: frame terlama window penuh < 16 ms (lewat alat T20, atau `script/scroll-bench.sh` kalau T20 tidak jalan)
+  - Verifikasi: dasar + perf
+  - Depends on: T21
+- [ ] **T24. Daftar Terbuka di sidebar menggantikan tab bar** (M)
+  - AC1: satu baris per file: tanda, nama (miring = preview), titik belum disimpan, tombol tutup saat disorot; nama kembar diberi nama foldernya; baris aktif menyala dan sewarna halaman
+  - AC2: klik mengaktifkan, klik ganda menjadikan permanen, menutup file yang belum disimpan tetap bertanya; test Cmd+W, Cmd+Shift+T, dan Cmd+Option+→/← yang ada tetap lulus
+  - AC3: tinggi maksimal 40% sidebar, selebihnya digulir, dan baris aktif selalu terlihat
+  - AC4: saat daftar bertambah atau berkurang, baris tree tetap di tempatnya di layar selama tree bisa digulir; klik ganda selalu membuka file yang pertama diklik (test dua klik di titik yang sama)
+  - Verifikasi: dasar
+  - Depends on: T22, T23
+- [ ] **T25. Cari di project sebagai halaman** (M)
+  - AC1: baris "Cari file" dan "Cari di project" di atas daftar Terbuka sama dengan Cmd+P dan Cmd+Shift+F; pilihan EXPLORER/CARI hilang
+  - AC2: kolom isian, pilihan huruf besar dan regex, serta jumlah ("21 hasil di 7 file") ada di baris atas; hasil mengisi halaman dan sidebar tidak berubah; Esc kembali ke file semula beserta kursor dan fokusnya
+  - AC3: hasil dikelompokkan per file (tanda, nama, folder, jumlah), nomornya sejajar dengan nomor baris kode, dan baris panjang dipotong di sekitar kecocokan
+  - AC4: panah memindahkan pilihan; Enter dan klik membuka file di baris dan kolom tepat (test T13 disesuaikan dan lulus)
+  - Verifikasi: dasar
+  - Depends on: T22, T23
+- [ ] **T26. Warna sintaks di hasil pencarian** (M)
+  - AC1: warna tiap baris hasil sama dengan di editor, karena dihitung dari seluruh isi file di background, hanya untuk file yang terlihat di layar
+  - AC2: teks hasil tampil dulu tanpa warna; menggulir 10.000 hasil: frame terlama < 16 ms
+  - AC3: file di atas `max_highlight_bytes`, file tanpa bahasa, dan baris yang isinya berubah sejak pencarian tampil tanpa warna
+  - Verifikasi: dasar + perf
+  - Depends on: T25
+- [ ] **T27. Cari dan ganti di baris atas** (S)
+  - AC1: Cmd+F dan Cmd+Option+F mengganti isi baris atas tanpa menggeser kode di lebar 1280 px; di 640 px kolom ganti turun ke baris kedua
+  - AC2: hasil aktif berlatar aksen, hasil lain `match`; "1 dari 21", "Tidak ada hasil", dan pesan regex salah terlihat
+  - AC3: test T10 (Enter, Shift+Enter, regex, huruf besar, ganti satu dan semua, Esc) tetap lulus
+  - Verifikasi: dasar
+  - Depends on: T23
+- [ ] **T28. Palet Cari file** (M)
+  - AC1: tiap baris berisi tanda, nama, dan folder dengan huruf yang cocok ditebalkan; baris terpilih `raised` dengan tanda menyala; latar diredupkan dan klik di luar menutup; tidak terpotong di 640×400
+  - AC2: kolom kosong menampilkan sampai 8 file "Terakhir dibuka" di window itu tanpa file aktif; kalau belum ada, daftar file seperti sekarang
+  - AC3: `:16` atau `:16:5` menuju baris itu; Cmd+G dan klik posisi kursor membuka palet dengan `:` terisi, menggantikan dialog Ke Baris
+  - AC4: test `usrctrl` (T12) dan batas waktu index 50.000 file tetap lulus
+  - Verifikasi: dasar
+  - Depends on: T22, T23
+- [ ] **T29. Pemberitahuan di bawah kode** (S)
+  - AC1: pesan gagal buka, berubah atau dihapus di disk, draft dipulihkan, dan file besar tampil di bawah kode, tidak menutupinya, dan paling tinggi separuh halaman
+  - AC2: "Muat ulang dari disk" dan "Pertahankan perubahan" bekerja seperti tombol sekarang (test T11 lulus); pemberitahuan draft punya tombol "Simpan"
+  - Verifikasi: dasar
+  - Depends on: T21
+- [ ] **T30. Halaman kosong** (S)
+  - AC1: tanpa folder: petir Kilat menyala, "Buka folder untuk mulai", contoh `open -a Kilat <folder>`, dan tombol "Buka folder atau file…" yang sama dengan Cmd+O; sidebar tidak tampil
+  - AC2: ada folder tanpa file terbuka: "Belum ada file yang terbuka", petunjuk Cmd+P, dan "Buka lagi file yang ditutup" hanya kalau ada yang bisa dibuka lagi
+  - Verifikasi: dasar
+  - Depends on: T23
+- [ ] **T31. Penutup: ukuran kode bawaan, pengukuran ulang, dokumentasi** (S)
+  - AC1: config baru memakai `font_size = 14.0`; `settings.toml` yang sudah ada tidak diubah
+  - AC2: startup < 300 ms, RSS < 150 MB, frame < 16 ms, dan `Kilat.app` < 30 MB, dicatat di `docs/BASELINE.md`
+  - AC3: tata letak di PRD serta README (title bar, tab) sesuai tampilan baru; kode tampilan lama yang tidak terpakai sudah hilang
+  - Verifikasi: dasar + perf
+  - Depends on: T24, T26, T27, T28, T29, T30
 - [ ] **U-1. Upgrade `gpui-kit` + `gpui-pre` ke versi terbaru (ulangi tiap 4–6 minggu sebagai U-2, U-3, ...)**
   - Terjadwal (bukan bagian v1): per 2026-10-27 Kilat sudah memakai versi terbaru (`gpui-kit` 0.8.1 / `gpui-pre` 0.3.10). Jalankan `script/verify.sh` + `script/perf-tests.sh` setelah upgrade
   - AC: semua test hijau; benchmark tidak regresi > 20%; breaking change dicatat di log keputusan
   - Depends on: T5
+
+## Test flaky yang diketahui
+
+Gagal tanpa perubahan kode terkait, lalu lulus saat dijalankan ulang sendirian. Kalau gagal lagi, ulangi sekali lalu laporkan.
+
+- 2026-12-23 `highlight_10k_lines_under_100ms` dan `brackets_10k_lines_under_100ms`: melewati batas 100 ms saat mesin sibuk (100–138 ms; highlight sendirian 76–87 ms). Jangan menjalankan perintah lain bersamaan dengan `script/verify.sh`. Area: `kilat-syntax`.
+
+## Kandidat task
+
+Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
+
+- 2026-12-23 (dari perencanaan T20): `editor.line_height` di `settings.toml` dibaca dan divalidasi, tetapi tidak dipakai editor; mengubahnya tidak berpengaruh.
+- 2026-12-23 (dari perencanaan T20): dokumen ini melewati 300 baris; padatkan Log keputusan T1–T19.
+- 2026-12-23 (dari T20, Reviewer): Reviewer T20: urutan tab saat membuka beberapa file sekaligus (argumen CLI, Finder, Cmd+O) mengikuti urutan selesai dimuat, bukan urutan yang diminta. Relevan untuk daftar Terbuka di T24
+- 2026-12-23 (dari T20, Reviewer): Batas 100 ms di `kilat-syntax/tests/perf.rs` ikut diperiksa di `script/verify.sh`, jadi gagal saat mesin sibuk. Usul: periksa batasnya hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
+- 2026-12-23 (dari T20, Reviewer): Dependency `tracing` di `kilat-syntax` tidak dipakai; Cargo memberi peringatan
 
 ## Log keputusan
 
@@ -227,9 +343,12 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T17): file yang dibuka dari luar workspace tetap tidak dipantau watcher (sama dengan argumen CLI, lihat T11); konflik tertangkap saat save. Window tanpa folder tidak punya Cmd+P / find in project.
 - 2026-10-27 (T18): tombol sidebar ditaruh di title bar (konvensi macOS: Finder, Xcode, Notes), bukan di status bar: percobaan pertama di status bar menghasilkan ikon 12 px yang mudah terlewat. Konsekuensi: title bar sistem diganti `TitleBar` gpui-component (judul window tetap diset untuk menu Window/Mission Control). `Button` gpui-component tidak menghentikan propagasi mouse, jadi tombol dibungkus elemen yang menghentikan mouse down supaya klik tidak menggeser window dan double-click tidak memicu zoom.
 - 2026-10-27 (T19): DMG dibuat dengan `hdiutil` langsung, bukan format `dmg` cargo-packager, karena cargo-packager mengunduh script `create-dmg` dari GitHub saat build dan mengatur jendela lewat AppleScript Finder (butuh izin Automation). Tanpa background/posisi ikon kustom. App tetap ad-hoc signed tanpa notarisasi (butuh Apple Developer ID), jadi Gatekeeper memblokir pembukaan pertama di Mac lain.
+- 2026-12-23 (T20): T20 cukup memakai `gpui-pre-apple`. Platform macOS dari `current_platform` hanya bisa dibuat di main thread, sedangkan test di dalam crate berjalan di thread lain; `AppleTextSystem` dan `MetalHeadlessRenderer` bisa dibuat di sana
+- 2026-12-23 (T20): Temuan T20 untuk T23: lebar sidebar dibagi proporsional, jadi ikut melebar saat window diperbesar (240 px di 1280, 360 px di 1920). `resizable_panel()` punya opsi `.fixed()` untuk menahannya di 272 px
 
 ## Perubahan
 
 Diisi saat scope atau asumsi berubah. Format: tanggal, apa yang berubah, kenapa, task terdampak.
 
 - 2026-10-27: risiko ukuran binary: setelah T8 binary release 27,1 MB (18 grammar statis). Batas `.app` 30 MB (T15). Kalau terlampaui: coba `opt-level = "s"` untuk crate grammar/gpui di profil release sebelum mempertimbangkan grammar dinamis (ADR-3, v1.1).
+- 2026-12-23: user memilih "Arah baru" setelah usulan pertama dinilai belum pas. Ini menggantikan "Layout v1 sengaja mirip VS Code" di PRD. Tampilan status bar (T1), tab bar (T6), panel CARI (T13), dan title bar (T18) diganti lewat T23–T25; perilaku dan test-nya dipertahankan. T20–T31 ditambahkan dan disetujui user pada tanggal yang sama. G2, T5b, dan U-1 tidak berubah.

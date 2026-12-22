@@ -3525,6 +3525,7 @@ dependencies = [
  "directories",
  "gpui-kit",
  "gpui-pre",
+ "gpui-pre-apple",
  "kilat-config",
  "kilat-editor",
  "kilat-search",
