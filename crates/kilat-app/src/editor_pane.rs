@@ -1385,7 +1385,7 @@ fn banner(text: SharedString, bg: Hsla, fg: Hsla) -> impl IntoElement {
         .child(text)
 }
 
-/// Path dokumen untuk ditampilkan di status bar (relatif ke `root` kalau bisa).
+/// Path dokumen untuk ditampilkan (relatif ke `root` kalau bisa).
 pub fn display_path<'a>(path: &'a Path, root: Option<&Path>) -> &'a Path {
     root.and_then(|root| path.strip_prefix(root).ok())
         .unwrap_or(path)

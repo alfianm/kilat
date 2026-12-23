@@ -156,6 +156,25 @@ impl Theme {
             .unwrap_or(self.colors.foreground)
     }
 
+    /// Warna tulisan di atas `accent`: `sidebar`, atau `foreground` kalau itu
+    /// lebih kontras (tema VS Code dengan aksen gelap). Aksen yang tembus
+    /// pandang dinilai seperti yang terlihat di atas `background`.
+    pub fn on_accent(&self) -> Rgba {
+        let UiColors {
+            background,
+            accent,
+            sidebar,
+            foreground,
+            ..
+        } = self.colors;
+        let accent = over(accent, background);
+        if contrast(sidebar, accent) >= contrast(foreground, accent) {
+            sidebar
+        } else {
+            foreground
+        }
+    }
+
     /// Warna kurung untuk kedalaman `depth` (0-based).
     pub fn bracket_color(&self, depth: usize) -> Rgba {
         if self.brackets.is_empty() {
@@ -191,6 +210,37 @@ impl Theme {
         }
         Ok(self)
     }
+}
+
+/// Warna yang terlihat saat `top` dilukis di atas `bottom`.
+fn over(top: Rgba, bottom: Rgba) -> Rgba {
+    let alpha = f32::from(top.a) / 255.0;
+    let mix = |top: u8, bottom: u8| {
+        (f32::from(top) * alpha + f32::from(bottom) * (1.0 - alpha)).round() as u8
+    };
+    Rgba {
+        r: mix(top.r, bottom.r),
+        g: mix(top.g, bottom.g),
+        b: mix(top.b, bottom.b),
+        a: 255,
+    }
+}
+
+/// Rasio kontras WCAG antara dua warna tanpa alpha.
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let luminance = |color: Rgba| {
+        let channel = |value: u8| {
+            let value = f32::from(value) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 #[derive(Deserialize)]
@@ -379,23 +429,6 @@ mod tests {
         }
     }
 
-    /// Rasio kontras WCAG antara dua warna tanpa alpha.
-    fn contrast(a: Rgba, b: Rgba) -> f32 {
-        let luminance = |color: Rgba| {
-            let channel = |value: u8| {
-                let value = f32::from(value) / 255.0;
-                if value <= 0.04045 {
-                    value / 12.92
-                } else {
-                    ((value + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
-        };
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
     /// AC T21: tulisan antarmuka minimal 4,5:1; garis kolom isian dan tanda
     /// bahasa minimal 3:1.
     #[test]
@@ -496,6 +529,41 @@ mod tests {
             let ratio = contrast(colors.strong, colors.row_active);
             assert!(ratio >= 4.5, "{kind}: {ratio:.2}:1");
         }
+    }
+
+    /// AC T23: tulisan di tanda menyala tetap terbaca di tema VS Code.
+    #[test]
+    fn text_on_accent_uses_the_more_readable_color() {
+        let kilat = Theme::builtin("kilat-dark").unwrap();
+        assert_eq!(kilat.on_accent(), kilat.colors.sidebar);
+        // Warna GitHub Dark: `sidebar` di atas aksennya hanya 2,4:1.
+        let source = r##"{"type": "dark", "colors": {
+            "editor.foreground": "#E1E4E8",
+            "sideBar.background": "#1F2428",
+            "focusBorder": "#1158C7"
+        }}"##;
+        let github = import_vscode(source, "x").unwrap();
+        assert_eq!(github.on_accent(), github.colors.foreground);
+    }
+
+    /// AC T23: aksen tembus pandang dinilai seperti yang terlihat, dan yang
+    /// transparan penuh diganti supaya tandanya tetap menyala.
+    #[test]
+    fn translucent_accents_keep_the_mark_readable() {
+        let theme = |focus: &str| {
+            let source = format!(
+                r##"{{"type": "dark", "colors": {{
+                    "editor.background": "#1E1E1E",
+                    "editor.foreground": "#D4D4D4",
+                    "textLink.foreground": "#3794FF",
+                    "focusBorder": "{focus}"
+                }}}}"##
+            );
+            import_vscode(&source, "x").unwrap()
+        };
+        let faint = theme("#FFFFFF40");
+        assert_eq!(faint.on_accent(), faint.colors.foreground);
+        assert_eq!(theme("#FFFFFF00").colors.accent.to_string(), "#3794FF");
     }
 
     #[test]

@@ -5,16 +5,20 @@
 //! teksnya memakai CoreText asli. Saat membaca gambarnya, ingat bahwa:
 //! - ukurannya 2× ukuran window, seperti di layar Retina;
 //! - tombol merah/kuning/hijau tidak ada karena digambar macOS, dan kursor teks
-//!   tidak ada karena window uji tidak diaktifkan;
-//! - window dibuka 1280×800 seperti biasa lalu diubah ukurannya, jadi lebar
-//!   sidebar di 640 dan 1920 bukan lebar awalnya.
+//!   tidak ada karena window uji tidak diaktifkan.
 
-use std::{fs, os::unix::fs::symlink, path::Path, sync::Arc, time::Instant};
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
 
 use gpui_apple::{AppleTextSystem, metal_renderer::MetalHeadlessRenderer};
 use gpui_kit::{
-    AppContext as _, Bounds, HeadlessAppContext, MouseMoveEvent, Pixels, PlatformInput, Size,
-    WindowBounds, WindowOptions,
+    AnyWindowHandle, AppContext as _, Bounds, DevicePixels, Entity, HeadlessAppContext, Keystroke,
+    MouseMoveEvent, Pixels, PlatformInput, Size, WindowBounds, WindowOptions,
     component::{Theme, ThemeMode},
     point, px, size,
 };
@@ -24,11 +28,12 @@ use kilat_theme::Theme as KilatThemeData;
 use kilat_workspace::Workspace;
 
 use crate::{
+    ToggleSidebar,
     assets::AppAssets,
     file_tree::FileTreeView,
     fonts,
     language_mark::language_mark,
-    root::{self, MainWindowInit},
+    root::{self, KilatWindow, MainWindowInit},
     theme,
 };
 
@@ -57,14 +62,17 @@ fn ui_shots() {
     fs::create_dir_all(&dir).unwrap();
     for (width, height) in SIZES {
         let out = dir.join(format!("{width}x{height}.png"));
-        draw_main_window(&project, size(px(width.into()), px(height.into())), &out);
+        let window_size = size(px(width.into()), px(height.into()));
+        draw_main_window(&project, window_size, true, &out);
     }
+    let out = dir.join("tanpa-sidebar.png");
+    draw_main_window(&project, size(px(1280.), px(800.)), false, &out);
     draw_tree(&dir.join("tree.png"));
 }
 
 /// Urutannya sama dengan `main`, tetapi dengan setelan bawaan supaya gambarnya
 /// tidak bergantung pada config user.
-fn start_app(settings: &Settings) -> (HeadlessAppContext, KilatThemeData) {
+pub(crate) fn start_app(settings: &Settings) -> (HeadlessAppContext, KilatThemeData) {
     let mut cx = HeadlessAppContext::with_platform(
         Arc::new(AppleTextSystem::new()),
         Arc::new(AppAssets),
@@ -80,9 +88,12 @@ fn start_app(settings: &Settings) -> (HeadlessAppContext, KilatThemeData) {
     (cx, theme)
 }
 
-fn draw_main_window(project: &Path, window_size: Size<Pixels>, out: &Path) {
-    let settings = Settings::default();
-    let (mut cx, theme) = start_app(&settings);
+/// Buka window utama dengan `FOLDERS` terbuka di tree dan `FILES` di tab.
+pub(crate) fn open_project(
+    project: &Path,
+    settings: Settings,
+    cx: &mut HeadlessAppContext,
+) -> (AnyWindowHandle, Entity<KilatWindow>) {
     let workspace = Workspace::open(project, true).unwrap();
     let project = workspace.root().to_path_buf();
     let (window, view) = cx.update(|cx| {
@@ -108,14 +119,30 @@ fn draw_main_window(project: &Path, window_size: Size<Pixels>, out: &Path) {
     // Satu per satu: kalau dibuka sekaligus, urutan tab dan file aktifnya
     // mengikuti urutan selesai dimuat.
     for file in FILES {
-        cx.update_window(window, |_, window, cx| {
-            view.update(cx, |view, cx| {
-                view.open_files(vec![project.join(file)], window, cx)
-            })
-        })
-        .unwrap();
-        cx.run_until_parked();
+        open_file(project.join(file), window, &view, cx);
     }
+    (window, view)
+}
+
+pub(crate) fn open_file(
+    file: PathBuf,
+    window: AnyWindowHandle,
+    view: &Entity<KilatWindow>,
+    cx: &mut HeadlessAppContext,
+) {
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.open_files(vec![file], window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// Ubah ukuran window; hasilnya ukuran gambarnya.
+pub(crate) fn resize(
+    window: AnyWindowHandle,
+    window_size: Size<Pixels>,
+    cx: &mut HeadlessAppContext,
+) -> Size<DevicePixels> {
     let device_size = cx
         .update_window(window, |_, window, cx| {
             window.resize(window_size);
@@ -124,7 +151,23 @@ fn draw_main_window(project: &Path, window_size: Size<Pixels>, out: &Path) {
         })
         .unwrap();
     cx.run_until_parked();
+    device_size
+}
 
+/// Tanpa sidebar, file aktifnya juga belum disimpan.
+fn draw_main_window(project: &Path, window_size: Size<Pixels>, sidebar: bool, out: &Path) {
+    let settings = Settings::default();
+    let (mut cx, theme) = start_app(&settings);
+    let (window, _) = open_project(project, settings, &mut cx);
+    if !sidebar {
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+            window.dispatch_action(Box::new(ToggleSidebar), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    let device_size = resize(window, window_size, &mut cx);
     let image = cx.capture_screenshot(window).unwrap();
     image.save(out).unwrap();
     assert_eq!(
@@ -134,15 +177,19 @@ fn draw_main_window(project: &Path, window_size: Size<Pixels>, out: &Path) {
     // Latar dan sidebar membuktikan window tergambar; warna lain membuktikan
     // tulisan redup, garis indentasi, nomor baris, dan highlight memakai warna
     // tema.
-    for color in [
+    let mut colors = vec![
         theme.colors.background,
         theme.colors.sidebar,
         theme.colors.muted,
-        theme.colors.guide,
+        theme.colors.accent,
         theme.colors.gutter,
         theme.colors.gutter_active,
         theme.color(Scope::Keyword),
-    ] {
+    ];
+    if sidebar {
+        colors.push(theme.colors.guide);
+    }
+    for color in colors {
         let expected = [color.r, color.g, color.b, 255];
         assert!(
             image.pixels().any(|pixel| pixel.0 == expected),

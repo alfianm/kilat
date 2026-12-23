@@ -1,4 +1,5 @@
-//! Window utama: sidebar (dock kiri), area editor, status bar.
+//! Window utama: sidebar di kiri dan area editor di kanan, masing-masing dengan
+//! bagian baris atasnya.
 
 use std::{
     path::PathBuf,
@@ -8,13 +9,11 @@ use std::{
 
 use anyhow::Result;
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Selectable as _, Sizable as _, Theme, TitleBar, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Theme, TitleBar, WindowExt as _,
+    button::Button,
     h_flex, h_resizable,
     input::{Input, InputState},
-    resizable_panel,
-    status_bar::StatusBar,
-    v_flex,
+    resizable_panel, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -26,13 +25,16 @@ use crate::{
     CloseTab, Find, FindInProject, FindReplace, GoToLine, NewFile, NextTab, OpenSettings,
     PreviousTab, QuickOpenFile, ReopenClosedTab, Save, SaveAll, ToggleSidebar, ZoomIn, ZoomOut,
     ZoomReset,
-    editor_pane::{EditorPane, EditorPaneEvent, PaneConfig, display_path},
+    editor_pane::{EditorPane, EditorPaneEvent, PaneConfig},
     file_tree::{FileTreeEvent, FileTreeView},
     project_search::{ProjectSearch, ProjectSearchEvent},
     quick_open::{QuickOpen, QuickOpenEvent},
+    top_bar::{self, Page},
 };
 
-const SIDEBAR_WIDTH: f32 = 240.;
+const SIDEBAR_WIDTH: f32 = 272.;
+/// Sisa minimum untuk kode: sidebar yang lebar mengalah saat window sempit.
+const MIN_PAGE_WIDTH: f32 = 360.;
 const SETTINGS_POLL: Duration = Duration::from_secs(1);
 const MIN_FONT_SIZE: f32 = 8.;
 const MAX_FONT_SIZE: f32 = 40.;
@@ -120,14 +122,14 @@ pub fn open_main_window(
     cx: &mut App,
 ) -> Result<(AnyWindowHandle, Entity<KilatWindow>)> {
     let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-    // Title bar digambar sendiri (`TitleBar`) supaya tombol sidebar bisa
-    // berada di samping tombol window, seperti Finder/Xcode. Judul tetap
-    // diset untuk menu Window dan Mission Control.
+    // Baris atas digambar sendiri (`top_bar`). Judul tetap diset untuk menu
+    // Window dan Mission Control.
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(640.), px(400.))),
         titlebar: Some(TitlebarOptions {
             title: Some(window_title(init.workspace.as_ref()).into()),
+            traffic_light_position: Some(top_bar::window_buttons_position()),
             ..TitleBar::title_bar_options()
         }),
         ..TitleBar::window_options()
@@ -316,7 +318,7 @@ impl KilatWindow {
             return;
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("baris atau baris:kolom"));
-        input.update(cx, |input, cx| input.focus(window, cx));
+        let line_input = input.clone();
         let pane = self.editor_pane.downgrade();
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let input = input.clone();
@@ -326,13 +328,18 @@ impl KilatWindow {
                 .child(Input::new(&input))
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
-                    let text = input.read(cx).value().to_string();
-                    if let Some(position) = parse_line_column(&text) {
+                    let position = parse_line_column(&input.read(cx).value());
+                    // Ditutup di sini, bukan lewat `true` yang mengembalikan
+                    // fokus 250 ms kemudian: ketikan berikutnya untuk editor.
+                    window.close_dialog(cx);
+                    if let Some(position) = position {
                         let _ = pane.update(cx, |pane, cx| pane.go_to(position, window, cx));
                     }
-                    true
+                    false
                 })
         });
+        // Sesudah dialog dibuka: dialog mengambil fokus.
+        line_input.update(cx, |input, cx| input.focus(window, cx));
     }
 
     fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
@@ -394,7 +401,19 @@ impl KilatWindow {
         }
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn active_page(&self, cx: &App) -> Option<Page> {
+        let root = self.workspace.as_ref().map(|ws| ws.root());
+        let doc = self.editor_pane.read(cx).active_document()?;
+        Some(Page::new(doc, root, cx))
+    }
+
+    fn render_sidebar(
+        &self,
+        toggle: Button,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let bar = top_bar::sidebar_bar(self.workspace.as_ref(), toggle, window, cx);
         let theme = cx.theme();
         let tab = |id: &'static str, label: &'static str, view: SidebarView, active: bool| {
             div()
@@ -418,6 +437,7 @@ impl KilatWindow {
         v_flex()
             .size_full()
             .bg(theme.sidebar)
+            .child(bar)
             .child(
                 h_flex()
                     .px_1()
@@ -643,72 +663,6 @@ impl KilatWindow {
         self.editor_pane
             .update(cx, |pane, cx| pane.activate_relative(-1, window, cx));
     }
-
-    /// Title bar: tombol buka/tutup sidebar (sama dengan Cmd+B) di samping
-    /// tombol window, judul di tengah.
-    fn render_title_bar(&self, cx: &mut Context<Self>) -> TitleBar {
-        let tooltip = if self.sidebar_open {
-            "Sembunyikan sidebar"
-        } else {
-            "Tampilkan sidebar"
-        };
-        let toggle = Button::new("sidebar-toggle")
-            .ghost()
-            .small()
-            .icon(IconName::PanelLeft)
-            .selected(self.sidebar_open)
-            .accessibility_label(tooltip)
-            .tooltip_with_action(tooltip, &ToggleSidebar, None)
-            .debug_selector(|| "sidebar-toggle".into())
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.toggle_sidebar(&ToggleSidebar, window, cx)
-            }));
-        let theme = cx.theme();
-        TitleBar::new()
-            .child(
-                // Mouse down tidak diteruskan ke title bar: klik tombol tidak
-                // menggeser window dan double-click tidak memperbesarnya.
-                div()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(toggle),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(window_title(self.workspace.as_ref())),
-            )
-    }
-
-    fn status_left(&self, cx: &App) -> SharedString {
-        let root = self.workspace.as_ref().map(|ws| ws.root());
-        match self.editor_pane.read(cx).active_document() {
-            Some(doc) => display_path(&doc.path, root).display().to_string().into(),
-            None => root
-                .map(|root| root.display().to_string())
-                .unwrap_or_else(|| "Tidak ada folder terbuka".to_string())
-                .into(),
-        }
-    }
-
-    fn status_right(&self, cx: &App) -> SharedString {
-        match self.editor_pane.read(cx).active_document() {
-            Some(doc) => {
-                let mode = if doc.backend_read_only(cx) {
-                    " · read-only"
-                } else {
-                    ""
-                };
-                format!("{}{mode}", doc.language.language().display_name).into()
-            }
-            None => concat!("Kilat ", env!("CARGO_PKG_VERSION")).into(),
-        }
-    }
 }
 
 /// Dicetak sekali saat frame pertama selesai dirender. `script/measure.sh`
@@ -723,11 +677,28 @@ fn log_startup(started: Instant) {
 }
 
 impl Render for KilatWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sidebar = self.render_sidebar(cx).into_any_element();
-        let title_bar = self.render_title_bar(cx);
-        let status_left = self.status_left(cx);
-        let status_right = self.status_right(cx);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let toggle = top_bar::sidebar_toggle(
+            self.sidebar_open,
+            cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_sidebar(&ToggleSidebar, window, cx)
+            }),
+            cx,
+        );
+        let (sidebar, page_toggle) = if self.sidebar_open {
+            let sidebar = self.render_sidebar(toggle, window, cx).into_any_element();
+            (Some(sidebar), None)
+        } else {
+            (None, Some(toggle))
+        };
+        let page_bar = top_bar::page_bar(
+            self.active_page(cx),
+            page_toggle,
+            cx.listener(|this, _: &ClickEvent, window, cx| this.go_to_line(&GoToLine, window, cx)),
+            window,
+            cx,
+        );
+        let max_sidebar_width = window.viewport_size().width - px(MIN_PAGE_WIDTH);
         let theme = cx.theme();
 
         v_flex()
@@ -755,21 +726,25 @@ impl Render for KilatWindow {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(title_bar)
             .child(
-                div().flex_1().min_h_0().w_full().child(
-                    h_resizable("kilat-main")
-                        .child(
-                            resizable_panel()
-                                .size(px(SIDEBAR_WIDTH))
-                                .size_range(px(160.)..px(600.))
-                                .visible(self.sidebar_open)
-                                .child(sidebar),
-                        )
-                        .child(resizable_panel().child(self.editor_pane.clone())),
-                ),
+                h_resizable("kilat-main")
+                    .child(
+                        resizable_panel()
+                            .size(px(SIDEBAR_WIDTH))
+                            .size_range(px(160.)..max_sidebar_width.min(px(600.)))
+                            .fixed()
+                            .visible(self.sidebar_open)
+                            .children(sidebar),
+                    )
+                    .child(
+                        resizable_panel().child(
+                            v_flex()
+                                .size_full()
+                                .child(page_bar)
+                                .child(div().flex_1().min_h_0().child(self.editor_pane.clone())),
+                        ),
+                    ),
             )
-            .child(StatusBar::new().left(status_left).right(status_right))
             .when_some(
                 self.quick_open.clone().filter(|_| self.quick_open_visible),
                 |root, quick_open| {
@@ -806,11 +781,14 @@ mod tests {
 
     use std::{fs, time::Instant};
 
-    use gpui_kit::{AppContext as _, TestAppContext};
+    use gpui_kit::{
+        AppContext as _, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext,
+        VisualTestContext, point, px, size,
+    };
     use kilat_config::{Keymap, Settings};
     use kilat_editor::EditorBackend as _;
 
-    use super::{KilatWindow, MainWindowInit};
+    use super::{KilatWindow, MainWindowInit, Page};
 
     /// Buka window seperti app sungguhan (`gpui_kit::open_window` membungkus
     /// view dengan `Root`, dibutuhkan notifikasi dan dialog).
@@ -1372,9 +1350,10 @@ mod tests {
         cx.update(gpui_kit::init);
         cx.update(|cx| crate::keymap::bind(&Keymap::default(), cx));
         let tmp = tempfile::tempdir().unwrap();
-        fs::write(tmp.path().join(name), text).unwrap();
         let workspace = Workspace::open(tmp.path(), true).unwrap();
         let file = workspace.root().join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
         let (root, vcx) = open_kilat(
             cx,
             MainWindowInit {
@@ -1549,9 +1528,9 @@ mod tests {
         assert_eq!(size(vcx), 13.);
     }
 
-    /// Tombol ikon di title bar membuka/menutup sidebar (selain Cmd+B).
+    /// Tombol ikon di baris atas membuka/menutup sidebar (selain Cmd+B).
     #[gpui_kit::test]
-    fn title_bar_button_toggles_sidebar(cx: &mut TestAppContext) {
+    fn top_bar_button_toggles_sidebar(cx: &mut TestAppContext) {
         let (root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "x");
         let click_toggle = |vcx: &mut gpui_kit::VisualTestContext| {
             let bounds = vcx
@@ -1585,5 +1564,224 @@ mod tests {
             vcx.update(|_, cx| backend.cursor(cx)),
             kilat_editor::CursorPosition { line: 2, column: 2 }
         );
+    }
+
+    /// AC T23: Ke Baris langsung menerima ketikan, lewat Cmd+G maupun klik
+    /// posisi kursor; sesudah Enter, ketikan masuk ke editor di posisi itu.
+    #[gpui_kit::test]
+    fn go_to_line_takes_typing_then_returns_it_to_the_editor(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "a\nb\ncdef\n");
+        let finish_closing = |vcx: &mut VisualTestContext| {
+            vcx.executor()
+                .advance_clock(std::time::Duration::from_millis(300));
+            vcx.run_until_parked();
+        };
+        vcx.simulate_keystrokes("cmd-g");
+        vcx.simulate_input("3:3");
+        vcx.simulate_keystrokes("enter");
+        vcx.simulate_input("X");
+        assert_eq!(text_of(vcx, &backend), "a\nb\ncdXef\n");
+        finish_closing(vcx);
+
+        // Dari kolom Cari di project: setelah animasi tutup dialog, fokusnya
+        // tidak kembali ke kolom itu.
+        vcx.simulate_keystrokes("cmd-shift-f");
+        let position = vcx.debug_bounds("Baris 3, kolom 4").unwrap();
+        vcx.simulate_click(position.center(), Modifiers::none());
+        vcx.simulate_input("1");
+        vcx.simulate_keystrokes("enter");
+        finish_closing(vcx);
+        vcx.simulate_input("Z");
+        assert_eq!(text_of(vcx, &backend), "Za\nb\ncdXef\n");
+    }
+
+    /// AC T23: keterangan file aktif di baris atas; posisinya mengikuti kursor.
+    #[gpui_kit::test]
+    fn top_bar_describes_the_active_file(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "src/a.rs", "fn a() {}\nfn b() {}\n");
+        let page = |vcx: &mut VisualTestContext| {
+            root.read_with(vcx, |root, cx| root.active_page(cx))
+                .unwrap()
+        };
+        let mut expected = Page {
+            mark: "&",
+            name: "a.rs".into(),
+            preview: false,
+            dirty: false,
+            folder: "src".into(),
+            position: "Baris 1, kolom 1".into(),
+            language: "Rust".into(),
+        };
+        assert_eq!(page(vcx), expected);
+        assert!(vcx.debug_bounds("Baris 1, kolom 1").is_some());
+        assert!(vcx.debug_bounds("page-dirty").is_none());
+
+        vcx.simulate_keystrokes("down right right");
+        assert!(vcx.debug_bounds("Baris 2, kolom 3").is_some());
+        assert!(vcx.debug_bounds("Baris 1, kolom 1").is_none());
+
+        vcx.simulate_input("x");
+        vcx.update(|_, cx| backend.set_read_only(true, cx));
+        expected.dirty = true;
+        expected.position = "Baris 2, kolom 4".into();
+        expected.language = "Rust, hanya baca".into();
+        assert_eq!(page(vcx), expected);
+        assert!(vcx.debug_bounds("page-dirty").is_some());
+    }
+
+    /// Tekan di `from` sebagai klik ke-`click_count`, geser `by` px, lalu lepas.
+    fn drag(vcx: &mut VisualTestContext, from: Point<Pixels>, by: f32, click_count: usize) {
+        vcx.simulate_event(MouseDownEvent {
+            position: from,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        for step in [by / 2., by] {
+            let to = from + point(px(step), px(0.));
+            vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        }
+        let to = from + point(px(by), px(0.));
+        vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    }
+
+    /// AC T23: baris atas memindahkan window. Window uji tidak bisa dipindahkan:
+    /// permintaannya selalu panic, dan itulah yang diperiksa.
+    #[gpui_kit::test]
+    #[should_panic(expected = "not implemented")]
+    fn dragging_the_sidebar_bar_moves_the_window(cx: &mut TestAppContext) {
+        let (_root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
+        let folder = vcx.debug_bounds("folder-name").unwrap();
+        drag(vcx, folder.center(), 6., 1);
+    }
+
+    #[gpui_kit::test]
+    #[should_panic(expected = "not implemented")]
+    fn dragging_the_page_bar_moves_the_window(cx: &mut TestAppContext) {
+        let (_root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
+        let folder = vcx.debug_bounds("page-folder").unwrap();
+        drag(vcx, folder.center(), 6., 1);
+    }
+
+    #[gpui_kit::test]
+    fn pressing_top_bar_buttons_does_not_move_the_window(cx: &mut TestAppContext) {
+        let (_root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
+        for button in ["sidebar-toggle", "Baris 1, kolom 1"] {
+            let button = vcx.debug_bounds(button).unwrap();
+            drag(vcx, button.center(), 6., 1);
+        }
+    }
+
+    /// AC T23: sesudah klik pertama tombolnya pindah atau tertutup dialog. Klik
+    /// kedua di titik itu tidak sampai ke baris atas maupun latar dialog.
+    #[gpui_kit::test]
+    fn double_click_on_a_top_bar_button_counts_once(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "a\nb\nc\n");
+        for open in [false, true] {
+            let toggle = vcx.debug_bounds("sidebar-toggle").unwrap().center();
+            vcx.simulate_click(toggle, Modifiers::none());
+            drag(vcx, toggle, 6., 2);
+            assert_eq!(root.read_with(vcx, |root, _| root.sidebar_open), open);
+        }
+        let position = vcx.debug_bounds("Baris 1, kolom 1").unwrap().center();
+        vcx.simulate_click(position, Modifiers::none());
+        drag(vcx, position, 6., 2);
+        vcx.simulate_input("3");
+        vcx.simulate_keystrokes("enter");
+        vcx.simulate_input("X");
+        assert_eq!(text_of(vcx, &backend), "a\nb\nXc\n");
+    }
+
+    /// Klik ganda di area kosong tetap diteruskan, juga sesudah tombol dipakai.
+    #[gpui_kit::test]
+    #[should_panic(expected = "not implemented")]
+    fn double_click_on_the_page_bar_reaches_the_window(cx: &mut TestAppContext) {
+        let (_root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
+        for element in ["sidebar-toggle", "page-folder"] {
+            let element = vcx.debug_bounds(element).unwrap();
+            vcx.simulate_click(element.center(), Modifiers::none());
+        }
+        let folder = vcx.debug_bounds("page-folder").unwrap();
+        drag(vcx, folder.center(), 6., 2);
+    }
+
+    /// AC T23: tombol window (berakhir di 76 px) tidak tertutup, dan di layar
+    /// penuh tempatnya tidak disisakan.
+    #[gpui_kit::test]
+    fn top_bar_makes_room_for_the_window_buttons(cx: &mut TestAppContext) {
+        let (_root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
+        let left = |vcx: &mut VisualTestContext, element: &'static str| {
+            vcx.debug_bounds(element).unwrap().left()
+        };
+        assert_eq!(left(vcx, "folder-name"), px(92.));
+        vcx.simulate_keystrokes("cmd-b");
+        assert!(vcx.debug_bounds("folder-name").is_none());
+        let toggle = vcx.debug_bounds("sidebar-toggle").unwrap();
+        assert_eq!(toggle.left(), px(90.));
+        assert!(left(vcx, "page-name") > toggle.right());
+
+        vcx.update(|window, _| window.toggle_fullscreen());
+        vcx.simulate_resize(size(px(1920.), px(1080.)));
+        assert_eq!(left(vcx, "sidebar-toggle"), px(8.));
+        vcx.simulate_keystrokes("cmd-b");
+        assert_eq!(left(vcx, "folder-name"), px(16.));
+    }
+
+    /// AC T23: saat nama file makin panjang di lebar 640 px, bahasa hilang
+    /// dulu, lalu posisi kursor, dan baru sesudah itu namanya terpotong.
+    #[gpui_kit::test]
+    fn narrow_top_bar_drops_details_before_cutting_the_name(cx: &mut TestAppContext) {
+        let (root, vcx, _backend, tmp) = editor_window(cx, "a", "");
+        let mut stages = Vec::new();
+        for length in 1..=32 {
+            let file = tmp.path().join("n".repeat(length));
+            fs::write(&file, "").unwrap();
+            root.update_in(vcx, |root, window, cx| {
+                root.open_files(vec![file], window, cx)
+            });
+            vcx.run_until_parked();
+            vcx.simulate_resize(size(px(1600.), px(400.)));
+            let full_width = vcx.debug_bounds("page-name").unwrap().size.width;
+            vcx.simulate_resize(size(px(640.), px(400.)));
+            let width = vcx.debug_bounds("page-name").unwrap().size.width;
+            let bottom = vcx.debug_bounds("page-details").unwrap().bottom();
+            let mut shown = |element| vcx.debug_bounds(element).unwrap().top() < bottom;
+            stages.push((
+                shown("page-language"),
+                shown("Baris 1, kolom 1"),
+                width == full_width,
+            ));
+        }
+        stages.dedup();
+        assert_eq!(
+            stages,
+            [
+                (true, true, true),
+                (false, true, true),
+                (false, false, true),
+                (false, false, false),
+            ]
+        );
+    }
+
+    /// AC T23: lebar sidebar 272 px, bisa digeser, dan tidak ikut berubah saat
+    /// window diubah ukurannya.
+    #[gpui_kit::test]
+    fn sidebar_keeps_its_width_when_the_window_is_resized(cx: &mut TestAppContext) {
+        let (_root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
+        let width_at = |vcx: &mut VisualTestContext, window_width: f32| {
+            vcx.simulate_resize(size(px(window_width), px(800.)));
+            // Tombolnya 8 px dari tepi kanan sidebar.
+            vcx.debug_bounds("sidebar-toggle").unwrap().right() + px(8.)
+        };
+        for window_width in [1280., 640., 1920.] {
+            assert_eq!(width_at(vcx, window_width), px(272.));
+        }
+        drag(vcx, point(px(272.), px(400.)), 60., 1);
+        assert_eq!(width_at(vcx, 1280.), px(332.));
+        // Kode selalu mendapat 360 px; sidebar kembali selebar tadi sesudahnya.
+        assert_eq!(width_at(vcx, 640.), px(280.));
+        assert_eq!(width_at(vcx, 1920.), px(332.));
     }
 }

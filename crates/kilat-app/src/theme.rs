@@ -125,8 +125,6 @@ pub fn apply(theme: &KilatThemeData, cx: &mut App) {
         ui.tab_active_foreground = hsla(c.foreground);
         ui.list_hover = hsla(c.line_highlight);
         ui.list_active = hsla(c.selection);
-        ui.status_bar = hsla(c.sidebar);
-        ui.status_bar_border = hsla(c.border);
         ui.title_bar = hsla(c.sidebar);
         ui.title_bar_border = hsla(c.border);
         ui.danger = hsla(c.error);

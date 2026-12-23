@@ -290,6 +290,11 @@ pub fn import_vscode(source: &str, fallback_name: &str) -> Result<Theme, ThemeEr
         &["descriptionForeground", "editorLineNumber.foreground"],
         foreground,
     );
+    // Sebagian tema menyembunyikan garis fokus dengan warna transparan penuh.
+    let accent = color(colors, &["focusBorder"])
+        .filter(|accent| accent.a > 0)
+        .or_else(|| color(colors, &["textLink.foreground"]))
+        .unwrap_or(foreground);
 
     Ok(Theme {
         name: json
@@ -312,7 +317,7 @@ pub fn import_vscode(source: &str, fallback_name: &str) -> Result<Theme, ThemeEr
             sidebar: pick(&["sideBar.background", "editor.background"], background),
             border,
             muted,
-            accent: pick(&["focusBorder", "textLink.foreground"], foreground),
+            accent,
             strong: foreground,
             row_active: selection,
             row_hover: line_highlight,

@@ -5,6 +5,8 @@ mod editor_pane;
 mod file_tree;
 mod find_bar;
 mod fonts;
+#[cfg(test)]
+mod frame_time;
 mod keymap;
 mod language_mark;
 mod logging;
@@ -13,6 +15,7 @@ mod project_search;
 mod quick_open;
 mod root;
 mod theme;
+mod top_bar;
 #[cfg(test)]
 mod ui_shots;
 

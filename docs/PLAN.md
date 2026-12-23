@@ -214,14 +214,21 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 20m, review 7m56s, perbaikan 17m, re-review 30m; total 1j14m (terukur 4497s) — aktif ~1101s, jeda 0s, tidak diketahui 3540s
-- [ ] **T23. Baris atas 44 px menggantikan title bar dan status bar** (M)
+- [x] **T23. Baris atas 44 px menggantikan title bar dan status bar** (M)
   - AC1: kiri berisi tombol window, nama folder, dan tombol sidebar; kanan berisi tanda menyala, nama file, titik belum disimpan, folder, "Baris x, kolom y" yang mengikuti kursor, bahasa, dan "hanya baca" untuk file read-only
   - AC2: menggeser area kosong memindahkan window dan klik ganda mengikuti setelan macOS; klik tombol tidak memicu keduanya; klik posisi kursor membuka Ke Baris
   - AC3: saat sidebar disembunyikan, tombol window dan tombol sidebar pindah ke kanan tanpa tumpang tindih; layar penuh tidak menyisakan ruang kosong untuk tombol window
   - AC4: di lebar 640 px, posisi kursor dan bahasa hilang lebih dulu sebelum nama file terpotong
   - AC5: mengetik di file 10.000 baris: frame terlama window penuh < 16 ms (lewat alat T20, atau `script/scroll-bench.sh` kalau T20 tidak jalan)
+  - AC6: lebar awal sidebar 272 px, tetap bisa digeser, dan tidak berubah saat window diubah ukurannya selama kode masih mendapat 360 px
+  - AC7: Ke Baris langsung menerima ketikan; sesudah Enter, ketikan berikutnya masuk ke editor di posisi itu
   - Verifikasi: dasar + perf
   - Depends on: T21
+  <details><summary>3 verifikasi lulus · review lulus · 11 file</summary><pre>
+  - Bukti: {"head":"d782a532c6db883b9bad28f2e9e8945bd298a3ad","checks":{"script/verify.sh":{"outcome":"pass","result":"Kode akhir: fmt, clippy, 178 test, dan build release lulus dalam satu putaran; diulang Reviewer dengan hasil sama","at":"2026-12-23T07:04:01Z"},"script/perf-tests.sh":{"outcome":"pass","result":"Kode akhir, ketik di window penuh 1920x1080: 200 frame, p50 2,7 ms, p99 8,8 ms, maks 9,0 ms (batas 16 ms). Satu putaran sebelumnya berhenti di batas buka + highlight 100 ms karena mesin sibuk","at":"2026-12-23T07:04:01Z"},"cargo test -p kilat-app -- --ignored ui_shots":{"outcome":"pass","result":"Lima gambar uji tergambar; identik dengan yang direview di putaran awal","at":"2026-12-23T07:04:02Z"}},"review":{"tree":"be36cb23857508250eb33b286ea8eed2579f7774","verdict":"pass","note":"Reviewer terpisah, re-review 1/2: blocker klik ganda tertutup, AC1-AC7 terpenuhi, 178 test dan perf lulus, tanpa blocker baru","files":["crates/kilat-app/src/editor_pane.rs","crates/kilat-app/src/frame_time.rs","crates/kilat-app/src/main.rs","crates/kilat-app/src/root.rs","crates/kilat-app/src/theme.rs","crates/kilat-app/src/top_bar.rs","crates/kilat-app/src/ui_shots.rs","crates/kilat-theme/src/lib.rs","crates/kilat-theme/src/vscode.rs","docs/BASELINE_SCROLL.md","script/perf-tests.sh"],"at":"2026-12-23T07:04:02Z"}}
+  </pre></details>
+
+  - Durasi: dev 38m, review 11m, perbaikan 30m, re-review 9m56s; total 1j28m (terukur 5330s) — aktif ~2014s, jeda 0s, tidak diketahui 9160s
 - [ ] **T24. Daftar Terbuka di sidebar menggantikan tab bar** (M)
   - AC1: satu baris per file: tanda, nama (miring = preview), titik belum disimpan, tombol tutup saat disorot; nama kembar diberi nama foldernya; baris aktif menyala dan sewarna halaman
   - AC2: klik mengaktifkan, klik ganda menjadikan permanen, menutup file yang belum disimpan tetap bertanya; test Cmd+W, Cmd+Shift+T, dan Cmd+Option+→/← yang ada tetap lulus
@@ -294,9 +301,10 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-23 (dari T20, Reviewer): Dependency `tracing` di `kilat-syntax` tidak dipakai; Cargo memberi peringatan
 - 2026-12-23 (dari T21, Reviewer): Temuan Developer: ukuran kolom nomor baris 44 px + jarak 20 px di acuan belum punya task, dan gpui-component menghitung lebarnya sendiri (lebar digit + 6 px). Putuskan sebelum T25, karena AC3 T25 menyejajarkan nomornya
 - 2026-12-23 (dari T21, Reviewer): Test `external_change_is_reported_quickly` (kilat-workspace) gagal saat mesin sibuk; perbaiki bersama batas waktu di `kilat-syntax/tests/perf.rs`
-- 2026-12-23 (dari T22, Reviewer): (prioritas tinggi) Ke Baris (Cmd+G) tidak menerima ketikan: `go_to_line` di `root.rs` memfokuskan input sebelum dialog dibuka. Sudah ada sebelum T22; perbaiki sebelum atau bersama T23, karena AC2 T23 membuka Ke Baris
 - 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: `guide` jatuh ke `border`, jadi garis indentasi hampir tidak terlihat (One Dark Pro 1,13:1, GitHub Dark 1,06:1). Usul: pakai `tree.indentGuidesStroke`, lalu bawaan VS Code
 - 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: tema terang tanpa `editor.foreground` mendapat tulisan #D4D4D4. Usul: warna bawaan mengikuti `type`, dan `tokenColors` tanpa scope dibaca sebagai warna tulisan
+- 2026-12-23 (dari T23, Reviewer): Fokus hilang, sudah ada sebelum T23: sidebar disembunyikan saat fokus di kolom Cari, lalu Cmd+B tidak bekerja lagi; klik area kosong baris atas, lalu ketikan berikutnya hilang. Usul: kembalikan fokus ke editor
+- 2026-12-23 (dari T23, Reviewer): Penjaga klik ganda baris atas juga menahan klik sah di tombol yang sama dalam 0,5 detik (posisi, Esc, posisi lagi). Usul saat T28: teruskan tekanan yang mendarat di tombol, tahan hanya yang mendarat di tempat lain
 
 ## Log keputusan
 
@@ -371,6 +379,13 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-23 (T22): Baris tree (T22): klik berlaku selebar sidebar, latarnya mulai 8 px dari tepi. Entri di-ignore hanya meredupkan tanda dan nama, supaya garis indentasi tidak putus
 - 2026-12-23 (T22): Tanda Blade dan HTML memakai scope `tag` dari tema (#E06C75 di Kilat Dark) sesuai daftar acuan, bukan #E67C85 seperti di mockup (T22)
 - 2026-12-23 (T22): Temuan T22 untuk T23: sampai lebar sidebar menjadi 272 px, nama panjang lebih sering terpotong daripada sebelumnya karena jorokan per tingkat naik dari 12 ke 16 px
+- 2026-12-23 (T23): Baris atas (T23): `TitleBar` gpui-component tetap menangani geser dan klik ganda; isinya `absolute` supaya bebas dari jarak bawaannya, dan tombolnya menahan mouse down
+- 2026-12-23 (T23): Klik ganda di tombol baris atas dihitung sekali (T23): sesudah klik pertama tombolnya pindah atau tertutup dialog, jadi klik kedua ditahan di tingkat window. Berlaku juga untuk palet T28 selama tombolnya lewat `clickable`
+- 2026-12-23 (T23): Baris atas sempit (T23): bahasa hilang dulu, lalu posisi, baru nama terpotong, lewat baris kedua yang tidak terlihat (`flex_wrap`) dan shrink 9999 seperti di mockup. Path lengkap ada di tooltip nama file
+- 2026-12-23 (T23): Lebar sidebar (T23): `.fixed()` menahan 272 px saat window diubah ukurannya, dan batas gesernya mengikuti lebar window supaya kode selalu mendapat 360 px
+- 2026-12-23 (T23): Ke Baris (T23): `on_ok` menutup dialog sendiri dan mengembalikan `false`, seperti dialog nama file di T22. Kalau `true`, fokus direbut 250 ms kemudian
+- 2026-12-23 (T23): `TestWindow` GPUI panic saat window digeser, tetapi diam saat klik ganda title bar. Untuk tombol yang pindah saat diklik, uji tekan kedua dengan `click_count: 2` lalu geser (T23)
+- 2026-12-23 (T23): T23 menyentuh `kilat-theme/src/vscode.rs` di luar story: `focusBorder` yang transparan penuh diganti `textLink.foreground`, dan `on_accent` menilai aksen seperti yang terlihat, supaya tanda menyala terbaca di tema VS Code
 
 ## Perubahan
 
@@ -379,3 +394,4 @@ Diisi saat scope atau asumsi berubah. Format: tanggal, apa yang berubah, kenapa,
 - 2026-10-27: risiko ukuran binary: setelah T8 binary release 27,1 MB (18 grammar statis). Batas `.app` 30 MB (T15). Kalau terlampaui: coba `opt-level = "s"` untuk crate grammar/gpui di profil release sebelum mempertimbangkan grammar dinamis (ADR-3, v1.1).
 - 2026-12-23: user memilih "Arah baru" setelah usulan pertama dinilai belum pas. Ini menggantikan "Layout v1 sengaja mirip VS Code" di PRD. Tampilan status bar (T1), tab bar (T6), panel CARI (T13), dan title bar (T18) diganti lewat T23–T25; perilaku dan test-nya dipertahankan. T20–T31 ditambahkan dan disetujui user pada tanggal yang sama. G2, T5b, dan U-1 tidak berubah.
 - 2026-12-23: T22 mendapat AC4 (warna seleksi tema VS Code) dari Kandidat T21, disetujui user, karena baris aktif di tree memakai warna itu.
+- 2026-12-23: T23 mendapat AC6 (lebar sidebar, dari Log T20 dan T22) dan AC7 (Ke Baris menerima ketikan, dari Kandidat T22), disetujui user.
