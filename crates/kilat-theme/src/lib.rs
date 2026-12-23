@@ -481,6 +481,23 @@ mod tests {
         }
     }
 
+    /// AC T22: tema VS Code tanpa `editor.selectionBackground` memakai warna
+    /// bawaan VS Code, supaya nama di baris aktif tetap terbaca.
+    #[test]
+    fn vscode_themes_without_a_selection_color_stay_readable() {
+        for (kind, text, selection) in [
+            ("dark", "#D4D4D4", "#264F78"),
+            ("light", "#333333", "#ADD6FF"),
+        ] {
+            let source =
+                format!(r##"{{"type": "{kind}", "colors": {{"editor.foreground": "{text}"}}}}"##);
+            let colors = import_vscode(&source, "x").unwrap().colors;
+            assert_eq!(colors.selection.to_string(), selection, "{kind}");
+            let ratio = contrast(colors.strong, colors.row_active);
+            assert!(ratio >= 4.5, "{kind}: {ratio:.2}:1");
+        }
+    }
+
     #[test]
     fn colors_parse() {
         assert_eq!(

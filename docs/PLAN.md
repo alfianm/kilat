@@ -202,12 +202,18 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 13m, review 13m; total 25m (terukur 1529s) — aktif ~781s, jeda 0s, tidak diketahui 1141s
-- [ ] **T22. Tree dengan tanda bahasa dan garis indentasi** (M)
+- [x] **T22. Tree dengan tanda bahasa dan garis indentasi** (M)
   - AC1: 18 bahasa dan "lainnya" punya tanda 1–2 karakter dengan warna dari scope tema (test untuk semua bahasa terdaftar)
   - AC2: baris 28 px dengan teks 14 px, ikon folder buka/tutup tanpa chevron, garis indentasi per tingkat, file aktif `row_active`; entri di-ignore tetap 50% dan symlink keluar root tetap bisa dibedakan
   - AC3: judul bagian "File" punya tombol File baru dan Folder baru yang menjalankan aksi yang sama dengan menu konteks; menu konteks tidak berubah
+  - AC4: tema VS Code tanpa `editor.selectionBackground` memakai warna seleksi bawaan VS Code (gelap #264F78, terang #ADD6FF), jadi tulisan di baris aktif tetap terbaca (test)
   - Verifikasi: dasar
   - Depends on: T21
+  <details><summary>2 verifikasi lulus · review lulus · 9 file</summary><pre>
+  - Bukti: {"head":"61876b93d8be33e72bfeab954491fa1317c8452a","checks":{"script/verify.sh":{"outcome":"pass","result":"Tree akhir, mesin tenang: fmt, clippy, 166 test, dan build release lulus dalam satu putaran","at":"2026-12-23T03:11:21Z"},"cargo test -p kilat-app -- --ignored ui_shots":{"outcome":"pass","result":"Empat gambar digambar ulang pada tree akhir; warna, redup 50%, dan sorotan sampai tepi kiri diperiksa dari piksel","at":"2026-12-23T03:11:22Z"}},"review":{"tree":"e4a0d804701a094899e8d27fc4a694a158d7a501","verdict":"pass","note":"Review awal: 0 blocker, 2 Seharusnya (strip 8 px, test AC4) sudah diperbaiki. Re-review 1/2 dan konfirmasi tree akhir: AC1-AC4 lulus, tanpa temuan","files":["crates/kilat-app/src/assets.rs","crates/kilat-app/src/file_tree.rs","crates/kilat-app/src/language_mark.rs","crates/kilat-app/src/main.rs","crates/kilat-app/src/root.rs","crates/kilat-app/src/theme.rs","crates/kilat-app/src/ui_shots.rs","crates/kilat-theme/src/lib.rs","crates/kilat-theme/src/vscode.rs"],"at":"2026-12-23T03:11:51Z"}}
+  </pre></details>
+
+  - Durasi: dev 20m, review 7m56s, perbaikan 17m, re-review 30m; total 1j14m (terukur 4497s) — aktif ~1101s, jeda 0s, tidak diketahui 3540s
 - [ ] **T23. Baris atas 44 px menggantikan title bar dan status bar** (M)
   - AC1: kiri berisi tombol window, nama folder, dan tombol sidebar; kanan berisi tanda menyala, nama file, titik belum disimpan, folder, "Baris x, kolom y" yang mengikuti kursor, bahasa, dan "hanya baca" untuk file read-only
   - AC2: menggeser area kosong memindahkan window dan klik ganda mengikuti setelan macOS; klik tombol tidak memicu keduanya; klik posisi kursor membuka Ke Baris
@@ -286,9 +292,11 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-23 (dari T20, Reviewer): Reviewer T20: urutan tab saat membuka beberapa file sekaligus (argumen CLI, Finder, Cmd+O) mengikuti urutan selesai dimuat, bukan urutan yang diminta. Relevan untuk daftar Terbuka di T24
 - 2026-12-23 (dari T20, Reviewer): Batas 100 ms di `kilat-syntax/tests/perf.rs` ikut diperiksa di `script/verify.sh`, jadi gagal saat mesin sibuk. Usul: periksa batasnya hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
 - 2026-12-23 (dari T20, Reviewer): Dependency `tracing` di `kilat-syntax` tidak dipakai; Cargo memberi peringatan
-- 2026-12-23 (dari T21, Reviewer): Importer tema VS Code: tanpa `editor.selectionBackground`, `selection` jatuh ke warna tulisan, jadi tulisan di baris aktif tidak terlihat. Perlu pengganti yang berbeda sebelum T22
 - 2026-12-23 (dari T21, Reviewer): Temuan Developer: ukuran kolom nomor baris 44 px + jarak 20 px di acuan belum punya task, dan gpui-component menghitung lebarnya sendiri (lebar digit + 6 px). Putuskan sebelum T25, karena AC3 T25 menyejajarkan nomornya
 - 2026-12-23 (dari T21, Reviewer): Test `external_change_is_reported_quickly` (kilat-workspace) gagal saat mesin sibuk; perbaiki bersama batas waktu di `kilat-syntax/tests/perf.rs`
+- 2026-12-23 (dari T22, Reviewer): (prioritas tinggi) Ke Baris (Cmd+G) tidak menerima ketikan: `go_to_line` di `root.rs` memfokuskan input sebelum dialog dibuka. Sudah ada sebelum T22; perbaiki sebelum atau bersama T23, karena AC2 T23 membuka Ke Baris
+- 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: `guide` jatuh ke `border`, jadi garis indentasi hampir tidak terlihat (One Dark Pro 1,13:1, GitHub Dark 1,06:1). Usul: pakai `tree.indentGuidesStroke`, lalu bawaan VS Code
+- 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: tema terang tanpa `editor.foreground` mendapat tulisan #D4D4D4. Usul: warna bawaan mengikuti `type`, dan `tokenColors` tanpa scope dibaca sebagai warna tulisan
 
 ## Log keputusan
 
@@ -358,6 +366,11 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-23 (T21): Nomor baris kini mengikuti tema: tanpa `gutter` tetap `muted`; tema VS Code memakai `editorLineNumber.foreground`, jadi lebih redup (GitHub Dark 1,7:1, One Dark Pro 1,8:1), sama seperti di VS Code
 - 2026-12-23 (T21): Untuk T23, T24, T28: di tema VS Code, `sidebar` di atas `accent` hanya 1,6:1 (One Dark Pro) dan 2,5:1 (GitHub Dark). Pilih `sidebar` atau `foreground` yang lebih kontras untuk tanda menyala
 - 2026-12-23 (T21): Untuk T25, T27: `error` di atas `background` hanya 4,38:1 (di `sidebar` 5,22:1). Sampai T28, folder di baris terpilih Cmd+P masih 3,76:1 (sebelum T21 2,60:1)
+- 2026-12-23 (T22): T22 menyentuh dua file di luar story: `kilat-app/src/theme.rs` (pembaca tema Kilat, karena `row_active`, `guide`, dan `strong` tidak ada di tema gpui-component) dan `kilat-theme/src/lib.rs` (hanya test; `contrast` ada di sana)
+- 2026-12-23 (T22): Dialog nama file (T22): input difokuskan sesudah `open_alert_dialog`, dan `on_ok` menutup dialog sendiri lalu mengembalikan `false`. Urutan lama: nama yang diketik tidak masuk, dan fokus direbut 250 ms setelah file baru terbuka
+- 2026-12-23 (T22): Baris tree (T22): klik berlaku selebar sidebar, latarnya mulai 8 px dari tepi. Entri di-ignore hanya meredupkan tanda dan nama, supaya garis indentasi tidak putus
+- 2026-12-23 (T22): Tanda Blade dan HTML memakai scope `tag` dari tema (#E06C75 di Kilat Dark) sesuai daftar acuan, bukan #E67C85 seperti di mockup (T22)
+- 2026-12-23 (T22): Temuan T22 untuk T23: sampai lebar sidebar menjadi 272 px, nama panjang lebih sering terpotong daripada sebelumnya karena jorokan per tingkat naik dari 12 ke 16 px
 
 ## Perubahan
 
@@ -365,3 +378,4 @@ Diisi saat scope atau asumsi berubah. Format: tanggal, apa yang berubah, kenapa,
 
 - 2026-10-27: risiko ukuran binary: setelah T8 binary release 27,1 MB (18 grammar statis). Batas `.app` 30 MB (T15). Kalau terlampaui: coba `opt-level = "s"` untuk crate grammar/gpui di profil release sebelum mempertimbangkan grammar dinamis (ADR-3, v1.1).
 - 2026-12-23: user memilih "Arah baru" setelah usulan pertama dinilai belum pas. Ini menggantikan "Layout v1 sengaja mirip VS Code" di PRD. Tampilan status bar (T1), tab bar (T6), panel CARI (T13), dan title bar (T18) diganti lewat T23–T25; perilaku dan test-nya dipertahankan. T20–T31 ditambahkan dan disetujui user pada tanggal yang sama. G2, T5b, dan U-1 tidak berubah.
+- 2026-12-23: T22 mendapat AC4 (warna seleksi tema VS Code) dari Kandidat T21, disetujui user, karena baris aktif di tree memakai warna itu.

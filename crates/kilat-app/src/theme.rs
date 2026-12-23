@@ -140,6 +140,14 @@ pub fn apply(theme: &KilatThemeData, cx: &mut App) {
     cx.set_global(KilatTheme(Arc::new(theme.clone())));
 }
 
+/// Tema aktif, atau tema bawaan selama [`apply`] belum dipanggil (di test).
+pub fn active(cx: &App) -> Arc<KilatThemeData> {
+    match cx.try_global::<KilatTheme>() {
+        Some(theme) => theme.0.clone(),
+        None => Arc::new(fallback_theme()),
+    }
+}
+
 /// Nama style highlight gpui-component → scope Kilat.
 const HIGHLIGHT_SCOPES: &[(&str, Scope)] = &[
     ("keyword", Scope::Keyword),

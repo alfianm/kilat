@@ -91,7 +91,7 @@ enum SidebarView {
 
 pub struct KilatWindow {
     workspace: Option<Workspace>,
-    file_tree: Entity<FileTreeView>,
+    pub(crate) file_tree: Entity<FileTreeView>,
     project_search: Entity<ProjectSearch>,
     sidebar_view: SidebarView,
     editor_pane: Entity<EditorPane>,
@@ -1020,6 +1020,68 @@ mod tests {
         });
         vcx.run_until_parked();
         assert_eq!(active(vcx), Some(root_dir.join("lib/lama.rs")));
+    }
+
+    /// AC T22: tombol di judul bagian File membuat folder dan file lewat dialog
+    /// yang sama dengan menu konteks, lalu isi file barunya bisa langsung diketik.
+    #[gpui_kit::test]
+    fn sidebar_buttons_create_folder_and_file(cx: &mut TestAppContext) {
+        let (root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
+        for (button, name) in [("tree-new-folder", "src"), ("tree-new-file", "main.rs")] {
+            let bounds = vcx.debug_bounds(button).unwrap();
+            vcx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
+            vcx.run_until_parked();
+            vcx.simulate_input(name);
+            vcx.simulate_keystrokes("enter");
+            // Lewati animasi tutup dialog, yang memindahkan fokus di akhirnya.
+            vcx.executor()
+                .advance_clock(std::time::Duration::from_millis(300));
+            vcx.run_until_parked();
+        }
+        vcx.simulate_input("fn");
+
+        let (path, text) = root.read_with(vcx, |root, cx| {
+            let pane = root.editor_pane.read(cx);
+            let doc = pane.active_document().unwrap();
+            let folder = root.workspace.as_ref().unwrap().root().to_path_buf();
+            let path = doc.path.strip_prefix(folder).unwrap().to_path_buf();
+            (path, doc.backend.text(cx))
+        });
+        assert_eq!(path, std::path::Path::new("src/main.rs"));
+        assert_eq!(text, "fn");
+    }
+
+    /// AC T22: "File Baru…", pilihan pertama di menu konteks, tetap bekerja.
+    #[gpui_kit::test]
+    fn context_menu_still_creates_files(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton};
+
+        let (_root, vcx, _backend, tmp) = editor_window(cx, "a.txt", "");
+        let row = vcx.debug_bounds("tree-row-0").unwrap().center();
+        vcx.simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
+        vcx.simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("down enter");
+        vcx.run_until_parked();
+        vcx.simulate_input("b.txt");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert!(tmp.path().join("b.txt").is_file());
+    }
+
+    /// T22: setelah dialog nama dibatalkan, ketikan kembali masuk ke editor.
+    #[gpui_kit::test]
+    fn cancelled_name_dialog_returns_focus_to_the_editor(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "");
+        vcx.simulate_keystrokes("cmd-n");
+        vcx.run_until_parked();
+        vcx.simulate_input("batal");
+        vcx.simulate_keystrokes("escape");
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        vcx.run_until_parked();
+        vcx.simulate_input("x");
+        assert_eq!(text_of(vcx, &backend), "x");
     }
 
     /// AC T9: mengganti tema/warna kurung di `settings.toml` berlaku tanpa

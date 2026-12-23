@@ -7,20 +7,34 @@ use std::{
     rc::Rc,
 };
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex,
+    ActiveTheme as _, Icon, Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
     input::{Input, InputState},
     menu::ContextMenuExt as _,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use kilat_workspace::{EntryKind, FileTree, Row, Workspace};
+use kilat_syntax::detect;
+use kilat_theme::Theme as KilatThemeData;
+use kilat_workspace::{Entry, EntryKind, FileTree, Row, Workspace};
 
-use crate::{DeleteEntry, NewFile, NewFolder, RenameEntry, RevealInFinder};
+use crate::{
+    DeleteEntry, NewFile, NewFolder, RenameEntry, RevealInFinder,
+    language_mark::{LanguageMark, language_mark},
+    theme::{self, hsla},
+};
 
-const ROW_HEIGHT: f32 = 22.;
-const INDENT: f32 = 12.;
+const ROW_HEIGHT: f32 = 28.;
+/// Jarak menjorok per tingkat folder.
+const INDENT: f32 = 16.;
+/// Dari tepi baris ke kotak tanda di tingkat teratas.
+const ROW_PADDING: f32 = 7.;
+/// Sisi kotak berisi tanda bahasa atau ikon.
+const LEAD_SIZE: f32 = 20.;
 
 pub enum FileTreeEvent {
     /// Klik tunggal = `permanent: false` (tab preview); klik ganda = permanen.
@@ -219,7 +233,7 @@ impl FileTreeView {
         cx: &mut Context<Self>,
     ) {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.to_string()));
-        input.update(cx, |input, cx| input.focus(window, cx));
+        let name_input = input.clone();
         let view = cx.weak_entity();
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let input = input.clone();
@@ -232,10 +246,16 @@ impl FileTreeView {
                 .on_ok(move |_, window, cx| {
                     let name = input.read(cx).value().trim().to_string();
                     let op = op.clone();
+                    // Ditutup di sini, bukan lewat `true` yang mengembalikan
+                    // fokus 250 ms kemudian: file baru sudah terbuka saat itu.
+                    window.close_dialog(cx);
                     let _ = view.update(cx, |this, cx| this.apply_name_op(op, &name, window, cx));
-                    true
+                    false
                 })
         });
+        // Sesudah dialog dibuka: dialog mengambil fokus, dan mengembalikannya
+        // ke pemilik sebelumnya saat ditutup.
+        name_input.update(cx, |input, cx| input.focus(window, cx));
     }
 
     pub(crate) fn apply_name_op(
@@ -357,52 +377,53 @@ impl FileTreeView {
         cx.notify();
     }
 
-    fn render_row(&self, ix: usize, row: &Row, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = cx.theme();
+    /// Klik `path` di tree; folder yang belum dibaca selesai dimuat di background.
+    #[cfg(test)]
+    pub(crate) fn click(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let ix = self.rows.iter().position(|row| row.entry.path == path);
+        self.activate_row(ix.unwrap(), 1, cx);
+    }
+
+    fn render_row(
+        &self,
+        ix: usize,
+        row: &Row,
+        theme: &KilatThemeData,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let entry = &row.entry;
+        let colors = &theme.colors;
         let selected = self.selected.as_deref() == Some(entry.path.as_path());
-        let icon = match entry.kind {
-            EntryKind::Dir if row.expanded => IconName::FolderOpen,
-            EntryKind::Dir => IconName::Folder,
-            EntryKind::File => IconName::File,
-            EntryKind::ExternalSymlink => IconName::ExternalLink,
+        let (name_color, hover) = if selected {
+            (colors.strong, colors.row_active)
+        } else {
+            (colors.foreground, colors.row_hover)
         };
-        let chevron = match entry.kind {
-            EntryKind::Dir if row.expanded => Some(IconName::ChevronDown),
-            EntryKind::Dir => Some(IconName::ChevronRight),
-            _ => None,
+        let lead_box = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(LEAD_SIZE))
+            .debug_selector(|| format!("tree-lead-{ix}"));
+        let lead_box = match lead(entry, row.expanded, theme) {
+            Lead::Icon(icon) => {
+                lead_box.child(Icon::new(icon).small().text_color(hsla(colors.muted)))
+            }
+            Lead::Mark(mark) => lead_box
+                .font_family(cx.theme().mono_font_family.clone())
+                .font_weight(FontWeight::BOLD)
+                .text_xs()
+                .text_color(hsla(mark.color))
+                .child(mark.text),
         };
 
-        h_flex()
+        // Baris bisa diklik selebar sidebar; hanya latarnya yang mulai 8 px dari
+        // tepi.
+        div()
             .id(("file-tree-row", ix))
-            .h(px(ROW_HEIGHT))
-            .w_full()
-            .pl(px(6. + INDENT * row.depth as f32))
-            .pr_2()
-            .gap_1()
-            .text_sm()
-            .when(entry.ignored, |row| row.opacity(0.5))
-            .when(selected, |row| row.bg(theme.list_active))
-            .hover(|style| style.bg(theme.list_hover))
-            .child(
-                div()
-                    .w(px(14.))
-                    .flex_none()
-                    .when_some(chevron, |el, chevron| {
-                        el.child(
-                            Icon::new(chevron)
-                                .xsmall()
-                                .text_color(theme.muted_foreground),
-                        )
-                    }),
-            )
-            .child(Icon::new(icon).small().text_color(theme.muted_foreground))
-            .child(
-                div()
-                    .truncate()
-                    .when(entry.is_symlink, |el| el.italic())
-                    .child(entry.name.clone()),
-            )
+            .group("file-tree-row")
+            .pl_2()
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.activate_row(ix, event.click_count(), cx);
             }))
@@ -415,17 +436,107 @@ impl FileTreeView {
                     }
                 }),
             )
+            .child(
+                h_flex()
+                    .debug_selector(|| format!("tree-row-{ix}"))
+                    .relative()
+                    .h(px(ROW_HEIGHT))
+                    .pl(px(ROW_PADDING + INDENT * row.depth as f32))
+                    .pr_2()
+                    .rounded_l_md()
+                    .text_sm()
+                    .text_color(hsla(name_color))
+                    .when(selected, |el| el.bg(hsla(colors.row_active)))
+                    .group_hover("file-tree-row", |style| style.bg(hsla(hover)))
+                    .children((0..row.depth).map(|level| {
+                        div()
+                            .debug_selector(|| format!("tree-guide-{ix}-{level}"))
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(ROW_PADDING + LEAD_SIZE / 2. + INDENT * level as f32))
+                            .w(px(1.))
+                            .bg(hsla(colors.guide))
+                    }))
+                    .child(
+                        // Yang redup hanya tanda dan namanya, supaya garis
+                        // indentasi tidak putus di baris yang di-ignore.
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(7.))
+                            .when(entry.ignored, |el| el.opacity(0.5))
+                            .child(lead_box)
+                            .child(
+                                div()
+                                    .truncate()
+                                    .when(entry.is_symlink, |el| el.italic())
+                                    .child(entry.name.clone()),
+                            ),
+                    ),
+            )
+    }
+
+    /// Judul bagian dengan tombol File baru dan Folder baru.
+    fn render_header(&self, cx: &mut Context<Self>) -> Div {
+        let header = h_flex()
+            .flex_none()
+            .h(px(28.))
+            .mt_3()
+            .pl_4()
+            .pr_2()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground);
+        if self.workspace.is_none() {
+            return header.child("Tidak ada folder");
+        }
+        let button = |id: &'static str, icon: IconName, label: &'static str| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(icon)
+                .text_color(cx.theme().muted_foreground)
+                .accessibility_label(label)
+                .debug_selector(|| id.into())
+        };
+        header
+            .child(div().flex_1().child("File"))
+            .child(
+                button("tree-new-file", IconName::FilePlus, "File baru")
+                    .tooltip_with_action("File baru", &NewFile, None)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.new_file(&NewFile, window, cx)
+                    })),
+            )
+            .child(
+                button("tree-new-folder", IconName::FolderPlus, "Folder baru")
+                    .tooltip("Folder baru")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.new_folder(&NewFolder, window, cx)
+                    })),
+            )
+    }
+}
+
+/// Isi kotak di depan nama.
+#[derive(Debug, PartialEq, Eq)]
+enum Lead {
+    Icon(IconName),
+    Mark(LanguageMark),
+}
+
+fn lead(entry: &Entry, expanded: bool, theme: &KilatThemeData) -> Lead {
+    match entry.kind {
+        EntryKind::Dir if expanded => Lead::Icon(IconName::FolderOpen),
+        EntryKind::Dir => Lead::Icon(IconName::Folder),
+        EntryKind::ExternalSymlink => Lead::Icon(IconName::ExternalLink),
+        EntryKind::File => Lead::Mark(language_mark(detect(&entry.path), theme)),
     }
 }
 
 impl Render for FileTreeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let header = self
-            .workspace
-            .as_ref()
-            .map(|ws| ws.name().to_uppercase())
-            .unwrap_or_else(|| "TIDAK ADA FOLDER".to_string());
+        let header = self.render_header(cx);
+        let theme = theme::active(cx);
         let rows = self.rows.clone();
 
         let focus = self.focus_handle.clone();
@@ -448,23 +559,15 @@ impl Render for FileTreeView {
                     .menu("Tampilkan di Finder", Box::new(RevealInFinder))
             })
             .size_full()
-            .bg(theme.sidebar)
-            .text_color(theme.sidebar_foreground)
-            .child(
-                div()
-                    .px_3()
-                    .py_1p5()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child(header),
-            )
+            .bg(cx.theme().sidebar)
+            .child(header)
             .child(
                 uniform_list(
                     "file-tree-rows",
                     rows.len(),
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         range
-                            .filter_map(|ix| rows.get(ix).map(|row| this.render_row(ix, row, cx)))
+                            .filter_map(|ix| Some(this.render_row(ix, rows.get(ix)?, &theme, cx)))
                             .collect::<Vec<_>>()
                     }),
                 )
@@ -478,10 +581,15 @@ impl Render for FileTreeView {
 mod tests {
     use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
 
-    use gpui_kit::{AppContext as _, TestAppContext};
-    use kilat_workspace::Workspace;
+    use gpui_kit::{
+        AppContext as _, Modifiers, MouseButton, TestAppContext, assets::IconName, point, px, size,
+    };
+    use kilat_syntax::LanguageId;
+    use kilat_theme::{DEFAULT_THEME, Theme};
+    use kilat_workspace::{Entry, EntryKind, Workspace};
 
-    use super::{FileTreeEvent, FileTreeView};
+    use super::{FileTreeEvent, FileTreeView, Lead, lead};
+    use crate::language_mark::language_mark;
 
     fn names(view: &FileTreeView) -> Vec<(String, usize, bool)> {
         view.rows
@@ -550,6 +658,113 @@ mod tests {
         // Tutup folder lagi.
         tree.update(cx, |view, cx| view.activate_row(1, 1, cx));
         tree.read_with(cx, |view, _| assert_eq!(view.rows.len(), 4));
+    }
+
+    /// AC T22: baris 28 px, kotak tanda 20 px yang menjorok 16 px per tingkat,
+    /// dan satu garis indentasi di bawah ikon setiap folder induk.
+    #[gpui_kit::test]
+    fn rows_follow_the_agreed_layout(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("src/api")).unwrap();
+        fs::write(tmp.path().join("src/api/client.rs"), "").unwrap();
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let root = workspace.root().to_path_buf();
+        cx.update(gpui_kit::init);
+        let (tree, vcx) = cx.add_window_view(|_, cx| FileTreeView::new(Some(workspace), cx));
+        vcx.run_until_parked();
+        for dir in ["src", "src/api"] {
+            tree.update(vcx, |tree, cx| tree.click(&root.join(dir), cx));
+            vcx.run_until_parked();
+        }
+
+        let rows =
+            ["tree-row-0", "tree-row-1", "tree-row-2"].map(|id| vcx.debug_bounds(id).unwrap());
+        let leads =
+            ["tree-lead-0", "tree-lead-1", "tree-lead-2"].map(|id| vcx.debug_bounds(id).unwrap());
+        for (depth, (row, lead)) in rows.iter().zip(leads).enumerate() {
+            assert_eq!(row.size.height, px(28.));
+            assert_eq!(row.origin.y, rows[0].origin.y + px(28.) * depth as f32);
+            assert_eq!(row.origin.x, px(8.));
+            assert_eq!(lead.size, size(px(20.), px(20.)));
+            assert_eq!(lead.origin.x, row.origin.x + px(7. + 16. * depth as f32));
+            assert_eq!(lead.center().y, row.center().y);
+        }
+
+        assert!(vcx.debug_bounds("tree-guide-0-0").is_none());
+        assert!(vcx.debug_bounds("tree-guide-1-1").is_none());
+        for (id, row, level) in [
+            ("tree-guide-1-0", 1, 0),
+            ("tree-guide-2-0", 2, 0),
+            ("tree-guide-2-1", 2, 1),
+        ] {
+            let guide = vcx.debug_bounds(id).unwrap();
+            assert_eq!(guide.size, size(px(1.), px(28.)), "{id}");
+            assert_eq!(guide.origin.y, rows[row].origin.y, "{id}");
+            assert_eq!(guide.origin.x, leads[level].center().x, "{id}");
+        }
+    }
+
+    /// Baris bisa diklik sampai tepi kiri sidebar, di luar latarnya yang
+    /// membulat. Klik kanan yang meleset membuat menu konteks menyasar entri lain.
+    #[gpui_kit::test]
+    fn rows_react_up_to_the_left_edge(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt"] {
+            fs::write(tmp.path().join(name), "").unwrap();
+        }
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let root = workspace.root().to_path_buf();
+        cx.update(gpui_kit::init);
+        let (tree, vcx) = cx.add_window_view(|_, cx| FileTreeView::new(Some(workspace), cx));
+        vcx.run_until_parked();
+        for (row, name, button) in [
+            ("tree-row-0", "a.txt", MouseButton::Left),
+            ("tree-row-1", "b.txt", MouseButton::Right),
+        ] {
+            let edge = point(px(1.), vcx.debug_bounds(row).unwrap().center().y);
+            vcx.simulate_mouse_down(edge, button, Modifiers::none());
+            vcx.simulate_mouse_up(edge, button, Modifiers::none());
+            let selected = tree.read_with(vcx, |tree, _| tree.selected.clone());
+            assert_eq!(selected, Some(root.join(name)));
+        }
+    }
+
+    /// AC T22: folder buka/tutup dan symlink keluar root punya ikon sendiri;
+    /// file memakai tanda bahasanya.
+    #[test]
+    fn entries_are_told_apart_by_their_lead() {
+        let theme = Theme::builtin(DEFAULT_THEME).unwrap();
+        let lead = |kind, expanded| {
+            let entry = Entry {
+                path: PathBuf::from("/p/main.rs"),
+                name: "main.rs".into(),
+                kind,
+                ignored: false,
+                is_symlink: false,
+            };
+            lead(&entry, expanded, &theme)
+        };
+        assert_eq!(lead(EntryKind::Dir, true), Lead::Icon(IconName::FolderOpen));
+        assert_eq!(lead(EntryKind::Dir, false), Lead::Icon(IconName::Folder));
+        assert_eq!(
+            lead(EntryKind::ExternalSymlink, false),
+            Lead::Icon(IconName::ExternalLink)
+        );
+        assert_eq!(
+            lead(EntryKind::File, false),
+            Lead::Mark(language_mark(LanguageId::Rust, &theme))
+        );
+    }
+
+    /// Tanpa folder terbuka tidak ada tempat membuat file, jadi tombolnya
+    /// tidak ditampilkan.
+    #[gpui_kit::test]
+    fn no_buttons_without_a_workspace(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, vcx) = cx.add_window_view(|_, cx| FileTreeView::new(None, cx));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("tree-new-file").is_none());
+        assert!(vcx.debug_bounds("tree-new-folder").is_none());
     }
 
     #[gpui_kit::test]

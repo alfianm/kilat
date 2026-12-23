@@ -1,10 +1,12 @@
 //! Kilat: code editor ringan berbasis GPUI untuk macOS.
 
+mod assets;
 mod editor_pane;
 mod file_tree;
 mod find_bar;
 mod fonts;
 mod keymap;
+mod language_mark;
 mod logging;
 mod open;
 mod project_search;
@@ -79,7 +81,7 @@ fn main() -> Result<()> {
     // Finder (double-click, Open With, `open -a Kilat`) mengirim URL `file://`
     // lewat delegate macOS, bisa sebelum window pertama dibuka.
     let (open_tx, open_rx) = async_channel::unbounded::<Vec<PathBuf>>();
-    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    let app = gpui_kit::application().with_assets(assets::AppAssets);
     app.on_open_urls(move |urls| {
         let paths = open::paths_from_urls(&urls);
         if !paths.is_empty() {

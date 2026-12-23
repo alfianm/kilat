@@ -265,7 +265,22 @@ pub fn import_vscode(source: &str, fallback_name: &str) -> Result<Theme, ThemeEr
         .filter_map(|n| color(colors, &[&format!("editorBracketHighlight.foreground{n}")]))
         .collect();
     let error = pick(&["errorForeground", "editorError.foreground"], foreground);
-    let selection = pick(&["editor.selectionBackground"], foreground);
+    // Bawaan VS Code. `foreground` membuat tulisan di atasnya tidak terlihat.
+    let default_selection = match appearance {
+        Appearance::Dark => Rgba {
+            r: 0x26,
+            g: 0x4F,
+            b: 0x78,
+            a: 255,
+        },
+        Appearance::Light => Rgba {
+            r: 0xAD,
+            g: 0xD6,
+            b: 0xFF,
+            a: 255,
+        },
+    };
+    let selection = pick(&["editor.selectionBackground"], default_selection);
     let line_highlight = pick(&["editor.lineHighlightBackground"], background);
     let border = pick(
         &["editorGroup.border", "panel.border", "sideBar.border"],
