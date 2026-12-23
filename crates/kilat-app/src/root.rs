@@ -414,6 +414,16 @@ impl KilatWindow {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let bar = top_bar::sidebar_bar(self.workspace.as_ref(), toggle, window, cx);
+        let root = self.workspace.as_ref().map(|ws| ws.root().to_path_buf());
+        let open_files = self
+            .editor_pane
+            .update(cx, |pane, cx| pane.render_open_files(root, window, cx));
+        // File yang dibuka bersama foldernya selesai dimuat sesudah tree tampil.
+        // Selama itu tree tidak ditahan, supaya tetap mulai dari baris pertama.
+        if !self.editor_pane.read(cx).is_loading() {
+            self.file_tree
+                .update(cx, |tree, _| tree.start_holding_rows());
+        }
         let theme = cx.theme();
         let tab = |id: &'static str, label: &'static str, view: SidebarView, active: bool| {
             div()
@@ -456,6 +466,7 @@ impl KilatWindow {
                         self.sidebar_view == SidebarView::Search,
                     )),
             )
+            .children(open_files.into_iter().flatten())
             .child(div().flex_1().min_h_0().child(content))
     }
 
@@ -782,13 +793,14 @@ mod tests {
     use std::{fs, time::Instant};
 
     use gpui_kit::{
-        AppContext as _, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext,
-        VisualTestContext, point, px, size,
+        AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+        Pixels, Point, TestAppContext, VisualTestContext, component::WindowExt as _, point, px,
+        size,
     };
     use kilat_config::{Keymap, Settings};
     use kilat_editor::EditorBackend as _;
 
-    use super::{KilatWindow, MainWindowInit, Page};
+    use super::{KilatWindow, MainWindowInit, Page, SidebarView};
 
     /// Buka window seperti app sungguhan (`gpui_kit::open_window` membungkus
     /// view dengan `Root`, dibutuhkan notifikasi dan dialog).
@@ -1783,5 +1795,502 @@ mod tests {
         // Kode selalu mendapat 360 px; sidebar kembali selebar tadi sesudahnya.
         assert_eq!(width_at(vcx, 640.), px(280.));
         assert_eq!(width_at(vcx, 1920.), px(332.));
+    }
+
+    /// Window 1280 × 800 untuk project berisi `names`; belum ada yang terbuka.
+    fn project_window<'a>(
+        cx: &'a mut TestAppContext,
+        names: &[&str],
+    ) -> (
+        Entity<KilatWindow>,
+        &'a mut VisualTestContext,
+        tempfile::TempDir,
+    ) {
+        started_with(cx, names, &[])
+    }
+
+    /// Seperti [`project_window`], tetapi `files` ditulis di command line.
+    fn started_with<'a>(
+        cx: &'a mut TestAppContext,
+        names: &[&str],
+        files: &[&str],
+    ) -> (
+        Entity<KilatWindow>,
+        &'a mut VisualTestContext,
+        tempfile::TempDir,
+    ) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::keymap::bind(&Keymap::default(), cx));
+        let tmp = tempfile::tempdir().unwrap();
+        for name in names {
+            let file = tmp.path().join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "needle\n").unwrap();
+        }
+        let workspace = Workspace::open(tmp.path(), true).unwrap();
+        let (root, vcx) = open_kilat(
+            cx,
+            MainWindowInit {
+                files: files
+                    .iter()
+                    .map(|file| workspace.root().join(file))
+                    .collect(),
+                workspace: Some(workspace),
+                settings: Settings::default(),
+                drafts: None,
+                config_dir: None,
+                watch_files: false,
+                started: Instant::now(),
+            },
+        );
+        vcx.simulate_resize(size(px(1280.), px(800.)));
+        vcx.run_until_parked();
+        (root, vcx, tmp)
+    }
+
+    /// Buka satu per satu, supaya urutannya sama dengan `names`.
+    fn open_in_order(root: &Entity<KilatWindow>, vcx: &mut VisualTestContext, names: &[&str]) {
+        for name in names {
+            root.update_in(vcx, |root, window, cx| {
+                let file = root.workspace.as_ref().unwrap().root().join(name);
+                root.open_files(vec![file], window, cx);
+            });
+            vcx.run_until_parked();
+        }
+    }
+
+    /// File yang terbuka sesuai urutan daftarnya. `*` = aktif, `~` = preview.
+    fn listed(root: &Entity<KilatWindow>, vcx: &mut VisualTestContext) -> Vec<String> {
+        root.read_with(vcx, |root, cx| {
+            let pane = root.editor_pane.read(cx);
+            let active = pane.active_document().map(|doc| &doc.path);
+            let documents = pane.documents().iter().map(|doc| {
+                let active = if active == Some(&doc.path) { "*" } else { "" };
+                let preview = if doc.preview { "~" } else { "" };
+                format!("{active}{preview}{}", doc.title())
+            });
+            documents.collect()
+        })
+    }
+
+    fn row(vcx: &mut VisualTestContext, kind: &str, ix: usize) -> Bounds<Pixels> {
+        let id = format!("{kind}-{ix}").leak();
+        vcx.debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} tidak tampil"))
+    }
+
+    /// Klik ke-`click_count` di `position`; klik ganda = klik ke-1 lalu ke-2
+    /// tanpa menggerakkan mouse.
+    fn click(vcx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+        let (modifiers, button) = (Modifiers::none(), MouseButton::Left);
+        if click_count == 1 {
+            vcx.simulate_mouse_move(position, None, modifiers);
+        }
+        vcx.simulate_event(MouseDownEvent {
+            position,
+            modifiers,
+            button,
+            click_count,
+            first_mouse: false,
+        });
+        vcx.simulate_event(MouseUpEvent {
+            position,
+            modifiers,
+            button,
+            click_count,
+        });
+        vcx.run_until_parked();
+    }
+
+    /// Cari `text` di project lewat panel CARI.
+    fn search(vcx: &mut VisualTestContext, text: &str) {
+        vcx.simulate_keystrokes("cmd-shift-f");
+        vcx.simulate_input(text);
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        vcx.run_until_parked();
+    }
+
+    /// AC T24: satu baris 28 px per file. Tombol tutup baru terlihat saat baris
+    /// disorot, menggantikan titik belum disimpan.
+    #[gpui_kit::test]
+    fn open_files_are_listed_in_the_sidebar(cx: &mut TestAppContext) {
+        let names = ["main.rs", "a/mod.rs", "b/mod.rs"];
+        let (root, vcx, tmp) = project_window(cx, &names);
+        assert!(vcx.debug_bounds("open-files").is_none());
+        open_in_order(&root, vcx, &names);
+        vcx.simulate_input("x");
+
+        let first = row(vcx, "open-row", 0);
+        for ix in 0..names.len() {
+            let (row, mark) = (row(vcx, "open-row", ix), row(vcx, "open-mark", ix));
+            assert_eq!(row.size, size(px(264.), px(28.)));
+            assert_eq!(
+                row.origin,
+                first.origin + point(px(0.), px(28.) * ix as f32)
+            );
+            assert_eq!(row.right(), px(272.), "menempel ke halaman");
+            assert_eq!(mark.size, size(px(20.), px(20.)));
+            assert_eq!(mark.left(), row.left() + px(7.));
+            assert_eq!(mark.center().y, row.center().y);
+        }
+        // Hanya nama yang kembar yang diberi nama folder.
+        for (id, shown) in [
+            ("open-folder-0", false),
+            ("open-folder-1", true),
+            ("open-folder-2", true),
+        ] {
+            assert_eq!(vcx.debug_bounds(id).is_some(), shown, "{id}");
+        }
+
+        // Nama yang panjang terpotong, foldernya tidak.
+        let long = "/AuthenticatedSessionController.php";
+        let twins = [format!("a{long}"), format!("b{long}")];
+        for name in &twins {
+            let file = tmp.path().join(name);
+            fs::write(file, "").unwrap();
+        }
+        let short = row(vcx, "open-folder", 1).size;
+        open_in_order(&root, vcx, &[&twins[0], &twins[1]]);
+        assert_eq!(row(vcx, "open-folder", 3).size, short);
+        assert_eq!(row(vcx, "open-folder", 4).size, short);
+
+        let ends = |vcx: &mut VisualTestContext| {
+            [
+                "open-dirty-0",
+                "open-close-0",
+                "open-dirty-2",
+                "open-close-2",
+            ]
+            .map(|id| vcx.debug_bounds(id).is_some())
+        };
+        assert_eq!(ends(vcx), [false, false, true, false]);
+        for (ix, expected) in [
+            (0, [false, true, true, false]),
+            (2, [false, false, false, true]),
+        ] {
+            let row = row(vcx, "open-row", ix).center();
+            vcx.simulate_mouse_move(row, None, Modifiers::none());
+            assert_eq!(ends(vcx), expected);
+        }
+        let close = row(vcx, "open-close", 2);
+        assert_eq!(close.size, size(px(20.), px(20.)));
+        assert_eq!(close.right(), px(262.));
+    }
+
+    /// AC T24: klik mengaktifkan, klik ganda menjadikan permanen, dan menutup
+    /// file yang belum disimpan tetap bertanya.
+    #[gpui_kit::test]
+    fn open_files_react_to_the_mouse(cx: &mut TestAppContext) {
+        let (root, vcx, _tmp) = project_window(cx, &["a.txt", "b.txt", "c.txt"]);
+        open_in_order(&root, vcx, &["a.txt", "b.txt"]);
+        let preview = row(vcx, "tree-row", 2).center();
+        click(vcx, preview, 1);
+        assert_eq!(listed(&root, vcx), ["a.txt", "b.txt", "*~c.txt"]);
+
+        let first = row(vcx, "open-row", 0).center();
+        click(vcx, first, 1);
+        assert_eq!(listed(&root, vcx), ["*a.txt", "b.txt", "~c.txt"]);
+        let last = row(vcx, "open-row", 2).center();
+        click(vcx, last, 1);
+        // Klik kanan sesudahnya bukan bagian dari klik ganda, begitu juga klik
+        // ganda di kode.
+        vcx.simulate_event(MouseDownEvent {
+            position: last,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Right,
+            click_count: 2,
+            first_mouse: false,
+        });
+        click(vcx, last, 1);
+        let code = point(px(800.), px(400.));
+        click(vcx, code, 1);
+        click(vcx, code, 2);
+        assert_eq!(listed(&root, vcx), ["a.txt", "b.txt", "*~c.txt"]);
+        click(vcx, last, 1);
+        click(vcx, last, 2);
+        assert_eq!(listed(&root, vcx), ["a.txt", "b.txt", "*c.txt"]);
+
+        let click_close = |vcx: &mut VisualTestContext, ix| {
+            let row = row(vcx, "open-row", ix).center();
+            vcx.simulate_mouse_move(row, None, Modifiers::none());
+            let close = self::row(vcx, "open-close", ix).center();
+            click(vcx, close, 1);
+        };
+        click_close(vcx, 0);
+        assert_eq!(listed(&root, vcx), ["b.txt", "*c.txt"]);
+
+        vcx.simulate_input("x");
+        for (answer, left) in [
+            ("Batal", vec!["b.txt", "*c.txt"]),
+            ("Jangan Simpan", vec!["*b.txt"]),
+        ] {
+            click_close(vcx, 1);
+            assert!(vcx.has_pending_prompt(), "harus bertanya dulu");
+            vcx.simulate_prompt_answer(answer);
+            vcx.run_until_parked();
+            assert_eq!(listed(&root, vcx), left);
+        }
+    }
+
+    /// AC T24: tinggi daftar mengikuti isinya sampai 40% sidebar, dan baris
+    /// aktif selalu terlihat utuh.
+    #[gpui_kit::test]
+    fn open_list_is_capped_and_shows_the_active_file(cx: &mut TestAppContext) {
+        let folder = |ix| if ix < 10 { "a/" } else { "" };
+        let names: Vec<_> = (0..30)
+            .map(|ix| format!("{}f{ix:02}.txt", folder(ix)))
+            .collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let (root, vcx, _tmp) = project_window(cx, &names);
+        let height =
+            |vcx: &mut VisualTestContext| vcx.debug_bounds("open-files").unwrap().size.height;
+        open_in_order(&root, vcx, &names[..3]);
+        assert_eq!(height(vcx), px(28. * 3.));
+        open_in_order(&root, vcx, &names[3..]);
+        assert_eq!(height(vcx), px(800. * 0.4));
+
+        let shows_active = |vcx: &mut VisualTestContext, step: &str| {
+            let active = listed(&root, vcx)
+                .iter()
+                .position(|name| name.starts_with('*'))
+                .unwrap();
+            let row = row(vcx, "open-row", active);
+            let list = vcx.debug_bounds("open-files").unwrap();
+            assert!(
+                row.top() >= list.top() && row.bottom() <= list.bottom(),
+                "{step}: baris {active} di {row:?}, daftar di {list:?}"
+            );
+        };
+        shows_active(vcx, "dibuka");
+        // Ke bawah memutar ke file pertama, lalu ke atas kembali ke yang terakhir.
+        for key in ["cmd-alt-right", "cmd-alt-left"] {
+            for step in 0..names.len() + 1 {
+                vcx.simulate_keystrokes(key);
+                shows_active(vcx, &format!("{key} ke-{step}"));
+            }
+        }
+        vcx.simulate_resize(size(px(640.), px(400.)));
+        assert_eq!(height(vcx), px(400. * 0.4));
+        shows_active(vcx, "window dikecilkan");
+
+        // Digulir dengan mouse, daftar tidak ditarik kembali ke baris aktif.
+        vcx.simulate_resize(size(px(1280.), px(800.)));
+        let top = row(vcx, "open-row", names.len() - 1).top();
+        let position = vcx.debug_bounds("open-files").unwrap().center();
+        vcx.simulate_event(gpui_kit::ScrollEvent {
+            position,
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(2000.))),
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+        assert_eq!(row(vcx, "open-row", 0).top(), top + px(28.) - height(vcx));
+        open_in_order(&root, vcx, &names[29..]);
+        shows_active(vcx, "file aktif dibuka lagi");
+
+        // Sepuluh baris di atas file aktif hilang sekaligus.
+        for _ in 0..17 {
+            vcx.simulate_keystrokes("cmd-alt-left");
+        }
+        assert_eq!(listed(&root, vcx)[12], "*f12.txt");
+        root.update_in(vcx, |root, window, cx| {
+            let folder = root.workspace.as_ref().unwrap().root().join("a");
+            root.editor_pane
+                .update(cx, |pane, cx| pane.close_under(&folder, window, cx));
+        });
+        vcx.run_until_parked();
+        assert_eq!(listed(&root, vcx)[2], "*f12.txt");
+        shows_active(vcx, "folder dipindah ke Trash");
+    }
+
+    /// AC T24: daftar bertambah dan berkurang, tetapi baris tree tidak bergeser
+    /// di layar.
+    #[gpui_kit::test]
+    fn tree_rows_stay_put_while_the_open_list_changes(cx: &mut TestAppContext) {
+        let names: Vec<_> = (0..60).map(|ix| format!("f{ix:02}.txt")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let (root, vcx, _tmp) = project_window(cx, &names);
+        let place = row(vcx, "tree-row", 14);
+        let stays = |vcx: &mut VisualTestContext, step: &str| {
+            assert_eq!(row(vcx, "tree-row", 14), place, "{step}");
+        };
+        for ix in 10..18 {
+            let position = row(vcx, "tree-row", ix).center();
+            click(vcx, position, 1);
+            stays(vcx, &format!("klik baris {ix}"));
+            click(vcx, position, 2);
+            stays(vcx, &format!("klik ganda baris {ix}"));
+        }
+        assert_eq!(listed(&root, vcx).len(), 8);
+        open_in_order(&root, vcx, &names[20..30]);
+        stays(vcx, "dibuka tanpa mouse");
+        for left in (0..18).rev() {
+            vcx.simulate_keystrokes("cmd-w");
+            vcx.run_until_parked();
+            assert_eq!(listed(&root, vcx).len(), left);
+            stays(vcx, &format!("tersisa {left}"));
+        }
+    }
+
+    /// AC T24: daftar berubah saat tree atau hasil pencarian tersembunyi, lewat
+    /// Cmd+B atau pindah panel. Barisnya tetap di tempatnya saat tampil lagi.
+    #[gpui_kit::test]
+    fn rows_stay_put_while_their_list_is_hidden(cx: &mut TestAppContext) {
+        let names: Vec<_> = (0..60).map(|ix| format!("f{ix:02}.txt")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let (root, vcx, _tmp) = project_window(cx, &names);
+        search(vcx, "needle");
+        let show = |vcx: &mut VisualTestContext, sidebar_open: bool, view: SidebarView| {
+            root.update(vcx, |root, cx| {
+                (root.sidebar_open, root.sidebar_view) = (sidebar_open, view);
+                cx.notify();
+            });
+            vcx.run_until_parked();
+        };
+        for (kind, view, other) in [
+            ("tree-row", SidebarView::Explorer, SidebarView::Search),
+            ("search-row", SidebarView::Search, SidebarView::Explorer),
+        ] {
+            show(vcx, true, view);
+            let places = [0, 9].map(|ix| row(vcx, kind, ix));
+            for hidden in [(false, view), (true, other)] {
+                let step = format!("{kind}, sidebar tampil: {}", hidden.0);
+                // Bertambah saat terlihat, berkurang saat tersembunyi.
+                open_in_order(&root, vcx, &names[..5]);
+                assert_eq!(row(vcx, kind, 9), places[1], "{step}");
+                show(vcx, hidden.0, hidden.1);
+                vcx.simulate_keystrokes("cmd-w cmd-w cmd-w cmd-w cmd-w");
+                show(vcx, true, view);
+                assert_eq!([0, 9].map(|ix| row(vcx, kind, ix)), places, "{step}");
+                // Bertambah saat tersembunyi, berkurang saat terlihat.
+                show(vcx, hidden.0, hidden.1);
+                open_in_order(&root, vcx, &names[..5]);
+                show(vcx, true, view);
+                assert_eq!(row(vcx, kind, 9), places[1], "{step}");
+                vcx.simulate_keystrokes("cmd-w cmd-w cmd-w cmd-w cmd-w");
+                assert_eq!([0, 9].map(|ix| row(vcx, kind, ix)), places, "{step}");
+                assert!(listed(&root, vcx).is_empty());
+            }
+        }
+    }
+
+    /// File yang dibuka bersama foldernya, dari command line atau Finder, dimuat
+    /// sesudah tree tampil. Tree tetap mulai dari baris pertama, dan baru
+    /// ditahan sesudahnya, juga kalau ada file yang gagal dimuat.
+    #[gpui_kit::test]
+    fn files_opened_with_their_folder_leave_the_tree_at_the_top(cx: &mut TestAppContext) {
+        let names: Vec<_> = (0..60).map(|ix| format!("f{ix:02}.txt")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let check = |vcx: &mut VisualTestContext, route: &str| {
+            row(vcx, "open-row", 1);
+            let buttons = vcx.debug_bounds("tree-new-file").unwrap();
+            let first = row(vcx, "tree-row", 0);
+            assert_eq!(first.top(), buttons.center().y + px(14.), "{route}");
+
+            let place = row(vcx, "tree-row", 9);
+            click(vcx, place.center(), 1);
+            row(vcx, "open-row", 2);
+            assert_eq!(row(vcx, "tree-row", 9), place, "{route}");
+        };
+        let files = ["f01.txt", "f02.txt", "tidak-ada.txt"];
+        let (_, vcx, tmp) = started_with(cx, &names, &files);
+        check(vcx, "command line");
+
+        cx.update(|cx| {
+            cx.set_global(crate::AppConfig {
+                settings: Settings::default(),
+                drafts: None,
+                dir: None,
+                watch_files: false,
+            });
+            let paths = ["", "f01.txt", "f02.txt"].map(|name| tmp.path().join(name));
+            crate::open::open_paths(paths.to_vec(), cx);
+        });
+        let window = *cx.windows().last().unwrap();
+        let vcx = VisualTestContext::from_window(window, cx).into_mut();
+        vcx.simulate_resize(size(px(1280.), px(800.)));
+        vcx.run_until_parked();
+        check(vcx, "Finder");
+    }
+
+    /// AC T24: tree dan hasil pencarian yang pendek tidak bisa digulir, jadi
+    /// barisnya bergeser saat daftar muncul. Klik kedua di titik yang sama tetap
+    /// milik file pertama, bukan baris, judul bagian, atau tombol yang kini ada
+    /// di sana.
+    #[gpui_kit::test]
+    fn double_click_opens_the_file_that_was_clicked_first(cx: &mut TestAppContext) {
+        let names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+        let (root, vcx, _tmp) = project_window(cx, &names);
+        for (ix, name) in names.iter().enumerate() {
+            for x in [px(1.), px(60.), px(228.), px(252.), px(264.)] {
+                let position = point(x, row(vcx, "tree-row", ix).center().y);
+                click(vcx, position, 1);
+                assert_eq!(listed(&root, vcx), [format!("*~{name}")]);
+                assert_ne!(row(vcx, "tree-row", ix).center().y, position.y);
+                click(vcx, position, 2);
+                assert_eq!(listed(&root, vcx), [format!("*{name}")], "x = {x}");
+                assert!(!vcx.update(|window, cx| window.has_active_dialog(cx)));
+                vcx.simulate_keystrokes("cmd-w");
+                vcx.run_until_parked();
+            }
+        }
+
+        search(vcx, "needle");
+        for ix in 0..2 * names.len() {
+            let position = row(vcx, "search-row", ix).center();
+            click(vcx, position, 1);
+            let opened = listed(&root, vcx);
+            assert_eq!(opened.len(), 1);
+            assert_ne!(row(vcx, "search-row", ix).center(), position);
+            click(vcx, position, 2);
+            assert_eq!(listed(&root, vcx), opened);
+            vcx.simulate_keystrokes("cmd-w");
+            vcx.run_until_parked();
+        }
+    }
+
+    /// Klik berulang di tombol tutup menutup file berikutnya yang naik ke sana,
+    /// dan berhenti saat daftarnya habis: tidak mengenai tree atau tombolnya.
+    #[gpui_kit::test]
+    fn repeated_clicks_on_close_stay_inside_the_open_list(cx: &mut TestAppContext) {
+        let names = ["a.txt", "b.txt", "c.txt"];
+        let (root, vcx, _tmp) = project_window(cx, &names);
+        for from in 0..names.len() {
+            open_in_order(&root, vcx, &names);
+            let row = row(vcx, "open-row", from).center();
+            vcx.simulate_mouse_move(row, None, Modifiers::none());
+            let close = self::row(vcx, "open-close", from).center();
+            for click_count in 1..=5 {
+                click(vcx, close, click_count);
+                let left = (names.len() - from).saturating_sub(click_count);
+                assert_eq!(listed(&root, vcx).len(), from + left);
+                assert!(!vcx.update(|window, cx| window.has_active_dialog(cx)));
+            }
+        }
+    }
+
+    /// Hasil pencarian ada di bawah daftar yang sama: membukanya satu per satu
+    /// tidak menggeser hasil lain, dan pencarian berikutnya tetap mulai dari
+    /// hasil pertama.
+    #[gpui_kit::test]
+    fn search_results_stay_put_while_files_open(cx: &mut TestAppContext) {
+        let names: Vec<_> = (0..40).map(|ix| format!("f{ix:02}.txt")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let (root, vcx, _tmp) = project_window(cx, &names);
+        search(vcx, "needle");
+        let top = row(vcx, "search-row", 0).top();
+        for ix in 10..16 {
+            let place = row(vcx, "search-row", ix);
+            click(vcx, place.center(), 1);
+            assert_eq!(row(vcx, "search-row", ix), place);
+            let opened = listed(&root, vcx);
+            click(vcx, place.center(), 2);
+            assert_eq!(listed(&root, vcx), opened);
+        }
+        assert_eq!(listed(&root, vcx).len(), 3, "dua baris hasil per file");
+        search(vcx, "need");
+        // Di atasnya kini ada judul bagian dan tiga baris.
+        let top = top + px(12. + 28. + 3. * 28.);
+        assert_eq!(row(vcx, "search-row", 0).top(), top);
     }
 }

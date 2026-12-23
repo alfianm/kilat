@@ -24,6 +24,7 @@ use kilat_workspace::{Entry, EntryKind, FileTree, Row, Workspace};
 
 use crate::{
     DeleteEntry, NewFile, NewFolder, RenameEntry, RevealInFinder,
+    editor_pane::{ListTop, hold_rows},
     language_mark::{LanguageMark, language_mark},
     theme::{self, hsla},
 };
@@ -60,6 +61,8 @@ pub struct FileTreeView {
     pub(crate) selected: Option<PathBuf>,
     loading: HashSet<PathBuf>,
     scroll: UniformListScrollHandle,
+    /// `None` selama barisnya belum ditahan.
+    list_top: Option<ListTop>,
     focus_handle: FocusHandle,
 }
 
@@ -84,12 +87,21 @@ impl FileTreeView {
             selected: None,
             loading: HashSet::new(),
             scroll: UniformListScrollHandle::new(),
+            list_top: None,
             focus_handle: cx.focus_handle(),
         };
         if this.workspace.is_some() {
             this.load_dir(root, false, cx);
         }
         this
+    }
+
+    /// Mulai sekarang barisnya diam di layar saat daftar Terbuka di atasnya
+    /// berubah. Belum berlaku selama tree masih kosong.
+    pub fn start_holding_rows(&mut self) {
+        if self.list_top.is_none() && !self.rows.is_empty() {
+            self.list_top = Some(ListTop::default());
+        }
     }
 
     /// Tandai `path` sebagai entri terpilih (mengikuti tab aktif).
@@ -536,6 +548,10 @@ fn lead(entry: &Entry, expanded: bool, theme: &KilatThemeData) -> Lead {
 impl Render for FileTreeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = self.render_header(cx);
+        let hold = self
+            .list_top
+            .as_ref()
+            .map(|top| hold_rows(&self.scroll, top));
         let theme = theme::active(cx);
         let rows = self.rows.clone();
 
@@ -561,6 +577,7 @@ impl Render for FileTreeView {
             .size_full()
             .bg(cx.theme().sidebar)
             .child(header)
+            .children(hold)
             .child(
                 uniform_list(
                     "file-tree-rows",

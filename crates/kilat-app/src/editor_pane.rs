@@ -1,14 +1,14 @@
 //! Area editor: dokumen yang terbuka dan editor untuk dokumen aktif.
 
+mod open_files;
+
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, button::Button, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::Button, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use kilat_config::DraftStore;
@@ -25,6 +25,8 @@ use crate::{
     theme::{KilatTheme, hsla},
 };
 use kilat_syntax::LanguageId;
+use open_files::Clicked;
+pub use open_files::{ListTop, hold_rows};
 
 /// Satu file yang terbuka.
 pub struct Document {
@@ -83,7 +85,6 @@ impl Document {
 const BRACKET_DEBOUNCE: Duration = Duration::from_millis(120);
 /// Jumlah tab tertutup yang diingat untuk Cmd+Shift+T.
 const MAX_CLOSED: usize = 20;
-const TAB_HEIGHT: f32 = 32.;
 
 pub enum EditorPaneEvent {
     /// Dokumen aktif berganti (atau ditutup semua).
@@ -126,6 +127,12 @@ pub struct EditorPane {
     /// Pesan error terakhir (file tidak bisa dibuka), tampil di atas editor.
     error: Option<SharedString>,
     scroll_bench: Option<ScrollBench>,
+    /// Posisi gulir daftar Terbuka di sidebar.
+    open_scroll: UniformListScrollHandle,
+    /// ID dokumen dan tinggi window saat baris aktif terakhir digulirkan ke
+    /// dalam daftar Terbuka.
+    revealed: Option<(u64, Pixels)>,
+    clicked: Option<Clicked>,
 }
 
 impl EventEmitter<EditorPaneEvent> for EditorPane {}
@@ -170,6 +177,9 @@ impl EditorPane {
             _find_subscription: None,
             error: None,
             scroll_bench: None,
+            open_scroll: UniformListScrollHandle::new(),
+            revealed: None,
+            clicked: None,
         }
     }
 
@@ -193,9 +203,18 @@ impl EditorPane {
         self.documents.len()
     }
 
+    #[cfg(test)]
+    pub fn documents(&self) -> &[Document] {
+        &self.documents
+    }
+
     /// Tidak ada tab dan tidak ada file yang sedang dimuat.
     pub fn is_empty(&self) -> bool {
-        self.documents.is_empty() && self.loading == 0
+        self.documents.is_empty() && !self.is_loading()
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading > 0
     }
 
     pub fn active_document(&self) -> Option<&Document> {
@@ -212,10 +231,15 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !permanent {
+            self.clicked = Some(Clicked::File(path.clone()));
+        }
         if let Some(ix) = self.index_of(&path) {
             if permanent {
-                self.documents[ix].preview = false;
+                self.make_permanent(ix, cx);
             }
+            // Barisnya ditampilkan lagi walaupun file ini sudah aktif.
+            self.revealed = None;
             self.activate(ix, window, cx);
             return;
         }
@@ -263,9 +287,9 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clicked = Some(Clicked::File(path.clone()));
         if let Some(ix) = self.index_of(&path) {
-            self.documents[ix].preview = false;
-            self.activate(ix, window, cx);
+            self.open(path, true, window, cx);
             self.documents[ix].backend.set_cursor(position, window, cx);
             return;
         }
@@ -394,7 +418,7 @@ impl EditorPane {
         ix
     }
 
-    /// Jadikan tab permanen (klik ganda di tab atau tree).
+    /// Jadikan tab permanen (klik ganda di daftar Terbuka atau tree).
     pub fn make_permanent(&mut self, ix: usize, cx: &mut Context<Self>) {
         if let Some(doc) = self.documents.get_mut(ix) {
             doc.preview = false;
@@ -928,6 +952,8 @@ impl EditorPane {
             self.discard_draft(&doc_path, cx);
             self.close_now(ix, window, cx);
         }
+        // Baris di atas file aktif bisa hilang banyak sekaligus.
+        self.revealed = None;
     }
 
     /// Tulis draft semua dokumen dirty secara sinkron (dipanggil saat quit),
@@ -1172,7 +1198,7 @@ impl EditorPane {
 
 impl Render for EditorPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = (!self.documents.is_empty()).then(|| self.render_tabs(cx));
+        let watch_clicks = self.watch_clicks(cx);
         let conflict = self
             .active_document()
             .and_then(|doc| doc.disk_conflict)
@@ -1192,7 +1218,7 @@ impl Render for EditorPane {
             .on_action(cx.listener(Self::toggle_soft_wrap))
             .size_full()
             .bg(theme.background)
-            .children(tabs)
+            .child(watch_clicks)
             .when_some(
                 self.find_bar
                     .clone()
@@ -1262,72 +1288,6 @@ pub fn bracket_decorations(brackets: &Brackets, theme: &kilat_theme::Theme) -> V
         });
     }
     decorations
-}
-
-impl EditorPane {
-    fn render_tabs(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        h_flex()
-            .id("tabs")
-            .w_full()
-            .h(px(TAB_HEIGHT))
-            .flex_none()
-            .overflow_x_scroll()
-            .bg(theme.tab_bar)
-            .border_b_1()
-            .border_color(theme.border)
-            .children(self.documents.iter().enumerate().map(|(ix, doc)| {
-                let active = self.active == Some(ix);
-                let indicator = if doc.dirty {
-                    div()
-                        .id(("tab-dirty", ix))
-                        .w(px(16.))
-                        .text_center()
-                        .child("●")
-                } else {
-                    div()
-                        .id(("tab-close", ix))
-                        .w(px(16.))
-                        .flex()
-                        .justify_center()
-                        .rounded_sm()
-                        .hover(|style| style.bg(theme.list_hover))
-                        .child(Icon::new(IconName::Close).xsmall())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.close(ix, window, cx);
-                        }))
-                };
-                h_flex()
-                    .id(("tab", ix))
-                    .h_full()
-                    .flex_none()
-                    .pl_3()
-                    .pr_1()
-                    .gap_1()
-                    .text_sm()
-                    .border_r_1()
-                    .border_color(theme.border)
-                    .bg(if active { theme.tab_active } else { theme.tab })
-                    .text_color(if active {
-                        theme.tab_active_foreground
-                    } else {
-                        theme.tab_foreground
-                    })
-                    .child(
-                        div()
-                            .when(doc.preview, |label| label.italic())
-                            .child(doc.title()),
-                    )
-                    .child(indicator)
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        if event.click_count() >= 2 {
-                            this.make_permanent(ix, cx);
-                        }
-                        this.activate(ix, window, cx);
-                    }))
-            }))
-    }
 }
 
 fn conflict_banner(change: DiskChange, cx: &Context<EditorPane>) -> Stateful<Div> {
@@ -1493,7 +1453,7 @@ mod tests {
             );
             assert_eq!(pane.active, Some(1));
         });
-        // Klik ganda di tab: permanen.
+        // Klik ganda di daftar Terbuka: permanen.
         pane.update(cx, |pane, cx| pane.make_permanent(1, cx));
         open(cx, &a, false);
         pane.read_with(cx, |pane, _| {

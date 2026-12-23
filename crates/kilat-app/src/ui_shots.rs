@@ -1,5 +1,5 @@
-//! Gambar window utama dan tree ke `target/ui-shots` untuk memeriksa tampilan
-//! tanpa merekam layar (T20).
+//! Gambar window utama, daftar Terbuka, dan tree ke `target/ui-shots` untuk
+//! memeriksa tampilan tanpa merekam layar (T20).
 //!
 //! GPUI menggambar isi window dengan Metal ke tekstur, bukan ke layar, dan
 //! teksnya memakai CoreText asli. Saat membaca gambarnya, ingat bahwa:
@@ -67,6 +67,7 @@ fn ui_shots() {
     }
     let out = dir.join("tanpa-sidebar.png");
     draw_main_window(&project, size(px(1280.), px(800.)), false, &out);
+    draw_open_files(&project, &dir.join("terbuka.png"));
     draw_tree(&dir.join("tree.png"));
 }
 
@@ -88,7 +89,8 @@ pub(crate) fn start_app(settings: &Settings) -> (HeadlessAppContext, KilatThemeD
     (cx, theme)
 }
 
-/// Buka window utama dengan `FOLDERS` terbuka di tree dan `FILES` di tab.
+/// Buka window utama dengan `FOLDERS` terbuka di tree dan `FILES` di daftar
+/// Terbuka.
 pub(crate) fn open_project(
     project: &Path,
     settings: Settings,
@@ -116,8 +118,8 @@ pub(crate) fn open_project(
         });
         cx.run_until_parked();
     }
-    // Satu per satu: kalau dibuka sekaligus, urutan tab dan file aktifnya
-    // mengikuti urutan selesai dimuat.
+    // Satu per satu: kalau dibuka sekaligus, urutan dan file aktifnya mengikuti
+    // urutan selesai dimuat.
     for file in FILES {
         open_file(project.join(file), window, &view, cx);
     }
@@ -196,6 +198,70 @@ fn draw_main_window(project: &Path, window_size: Size<Pixels>, sidebar: bool, ou
             "{color} tidak ada di {}",
             out.display()
         );
+    }
+}
+
+/// Setiap jenis baris di daftar Terbuka: nama kembar, disorot mouse, belum
+/// disimpan, dan preview yang aktif.
+fn draw_open_files(project: &Path, out: &Path) {
+    let settings = Settings::default();
+    let (mut cx, theme) = start_app(&settings);
+    let (window, view) = open_project(project, settings, &mut cx);
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let project = Workspace::open(project, true).unwrap().root().to_path_buf();
+    let twin = project.join("resources/views/ticket/index.blade.php");
+    open_file(twin, window, &view, &mut cx);
+    let preview = project.join("app/Http/Controllers/AssetController.php");
+    cx.update(|cx| {
+        let tree = view.read(cx).file_tree.clone();
+        tree.update(cx, |tree, cx| tree.click(&preview, cx));
+    });
+    cx.run_until_parked();
+    resize(window, size(px(640.), px(600.)), &mut cx);
+    // Kolom di antara tepi baris dan tandanya, untuk membaca warna latar baris.
+    let column = 29;
+    let first = {
+        let image = cx.capture_screenshot(window).unwrap();
+        let background = theme.colors.background;
+        let is_active = |y: &u32| {
+            image.get_pixel(column, *y).0 == [background.r, background.g, background.b, 255]
+        };
+        let active: Vec<_> = (0..image.height()).filter(is_active).collect();
+        assert_eq!(active.len(), 56, "baris aktif sewarna halaman");
+        // Baris aktif adalah baris keenam.
+        active[0] - 5 * 56
+    };
+    // Baris kedua disorot.
+    cx.update_window(window, |_, window, cx| {
+        let hover = MouseMoveEvent {
+            position: point(px(100.), px((first / 2 + 28 + 14) as f32)),
+            ..Default::default()
+        };
+        window.dispatch_event(PlatformInput::MouseMove(hover), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let image = cx.capture_screenshot(window).unwrap();
+    image.save(out).unwrap();
+    for (row, x, expected, what) in [
+        (0, column, theme.colors.sidebar, "latar baris biasa"),
+        (
+            1,
+            column,
+            theme.colors.row_hover,
+            "latar baris yang disorot",
+        ),
+        (5, column, theme.colors.background, "latar baris aktif"),
+        (5, 50, theme.colors.accent, "kotak tanda baris aktif"),
+    ] {
+        // 5 px dari atas baris: di dalam kotak tanda, di atas hurufnya.
+        let pixel = image.get_pixel(x, first + row * 56 + 10).0;
+        let expected = [expected.r, expected.g, expected.b, 255];
+        assert_eq!(pixel, expected, "{what}");
     }
 }
 

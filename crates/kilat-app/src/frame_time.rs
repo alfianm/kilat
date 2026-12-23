@@ -1,7 +1,7 @@
 //! Waktu satu frame saat mengetik di file 10.000 baris (AC T23). GPUI
-//! menggambar ulang seluruh window di setiap perubahan, jadi tree, tab, dan
-//! baris atas ikut terhitung; `scroll_frame` di kilat-editor mengukur editornya
-//! saja.
+//! menggambar ulang seluruh window di setiap perubahan, jadi tree, daftar
+//! Terbuka, dan baris atas ikut terhitung; `scroll_frame` di kilat-editor
+//! mengukur editornya saja.
 
 use std::{
     path::Path,

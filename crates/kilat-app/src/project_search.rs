@@ -23,6 +23,8 @@ use gpui_kit::*;
 use kilat_search::{FileMatches, ProjectSearchOptions, SearchQuery, search_project};
 use kilat_workspace::Workspace;
 
+use crate::editor_pane::{ListTop, hold_rows};
+
 const ROW_HEIGHT: f32 = 22.;
 /// Jeda setelah ketikan terakhir sebelum pencarian dimulai.
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
@@ -59,6 +61,7 @@ pub struct ProjectSearch {
     cancel: Arc<AtomicBool>,
     search_task: Option<Task<()>>,
     scroll: UniformListScrollHandle,
+    list_top: ListTop,
     _subscription: Subscription,
 }
 
@@ -88,6 +91,7 @@ impl ProjectSearch {
             cancel: Arc::new(AtomicBool::new(false)),
             search_task: None,
             scroll: UniformListScrollHandle::new(),
+            list_top: ListTop::default(),
             _subscription: subscription,
         }
     }
@@ -131,6 +135,8 @@ impl ProjectSearch {
         };
         self.files.clear();
         self.rows.clear();
+        // Hasil baru mulai dari baris pertama; diterapkan saat list-nya tampil.
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.truncated = false;
         self.error = None;
         self.first_result = None;
@@ -272,6 +278,7 @@ impl ProjectSearch {
         let theme = cx.theme();
         let row = h_flex()
             .id(("project-search-row", ix))
+            .debug_selector(|| format!("search-row-{ix}"))
             .h(px(ROW_HEIGHT))
             .w_full()
             .px_2()
@@ -335,6 +342,7 @@ impl Render for ProjectSearch {
         let theme = cx.theme();
         let status = self.status();
         let count = self.rows.len();
+        let hold = (count > 0).then(|| hold_rows(&self.scroll, &self.list_top));
 
         v_flex()
             .id("project-search")
@@ -384,6 +392,7 @@ impl Render for ProjectSearch {
                             ),
                     ),
             )
+            .children(hold)
             .when(count > 0, |panel| {
                 panel.child(
                     uniform_list(

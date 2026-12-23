@@ -229,13 +229,18 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 38m, review 11m, perbaikan 30m, re-review 9m56s; total 1j28m (terukur 5330s) — aktif ~2014s, jeda 0s, tidak diketahui 9160s
-- [ ] **T24. Daftar Terbuka di sidebar menggantikan tab bar** (M)
+- [x] **T24. Daftar Terbuka di sidebar menggantikan tab bar** (M)
   - AC1: satu baris per file: tanda, nama (miring = preview), titik belum disimpan, tombol tutup saat disorot; nama kembar diberi nama foldernya; baris aktif menyala dan sewarna halaman
   - AC2: klik mengaktifkan, klik ganda menjadikan permanen, menutup file yang belum disimpan tetap bertanya; test Cmd+W, Cmd+Shift+T, dan Cmd+Option+→/← yang ada tetap lulus
   - AC3: tinggi maksimal 40% sidebar, selebihnya digulir, dan baris aktif selalu terlihat
   - AC4: saat daftar bertambah atau berkurang, baris tree tetap di tempatnya di layar selama tree bisa digulir; klik ganda selalu membuka file yang pertama diklik (test dua klik di titik yang sama)
   - Verifikasi: dasar
   - Depends on: T22, T23
+  <details><summary>3 verifikasi lulus · review lulus · 7 file</summary><pre>
+  - Bukti: {"head":"f2138bca837fae40d86f58f7dac132a6debb47ef","checks":{"script/verify.sh":{"outcome":"pass","result":"Kondisi akhir: fmt, clippy, 188 test, dan build release lulus. Putaran pertama gagal hanya di dua test waktu kilat-syntax (155 dan 160 ms, batas 100 ms) saat mesin sibuk","at":"2026-12-23T08:29:42Z"},"typing_frame_time":{"outcome":"pass","result":"p50 3,8 ms, p99 10,1 ms, maks 12,1 ms (batas 16 ms); putaran pertama 30,2 ms saat mesin sibuk. Dibanding sebelum T24: instruksi CPU +0,7%, frame terlama 8,56 dan 8,57 ms","at":"2026-12-23T08:29:42Z"},"ui_shots":{"outcome":"pass","result":"Enam gambar uji terbentuk dan pemeriksaan pikselnya lulus, termasuk terbuka.png yang baru","at":"2026-12-23T08:29:42Z"}},"review":{"tree":"a6c65a839e0e6918b9d2c2a90fc47872ba5159e7","verdict":"pass","note":"Review independen: 2 blocker di putaran awal, tertutup di re-review 1/2 dengan test; uji acak 1.593 pemeriksaan posisi tanpa pelanggaran; tree akhir dikonfirmasi","files":["crates/kilat-app/src/editor_pane.rs","crates/kilat-app/src/editor_pane/open_files.rs","crates/kilat-app/src/file_tree.rs","crates/kilat-app/src/frame_time.rs","crates/kilat-app/src/project_search.rs","crates/kilat-app/src/root.rs","crates/kilat-app/src/ui_shots.rs"],"at":"2026-12-23T08:29:43Z"}}
+  </pre></details>
+
+  - Durasi: dev 40m, review 15m, perbaikan 8m24s, re-review 16m; total 1j19m (terukur 4774s) — aktif ~1621s, jeda 0s, tidak diketahui 3423s
 - [ ] **T25. Cari di project sebagai halaman** (M)
   - AC1: baris "Cari file" dan "Cari di project" di atas daftar Terbuka sama dengan Cmd+P dan Cmd+Shift+F; pilihan EXPLORER/CARI hilang
   - AC2: kolom isian, pilihan huruf besar dan regex, serta jumlah ("21 hasil di 7 file") ada di baris atas; hasil mengisi halaman dan sidebar tidak berubah; Esc kembali ke file semula beserta kursor dan fokusnya
@@ -305,6 +310,9 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: tema terang tanpa `editor.foreground` mendapat tulisan #D4D4D4. Usul: warna bawaan mengikuti `type`, dan `tokenColors` tanpa scope dibaca sebagai warna tulisan
 - 2026-12-23 (dari T23, Reviewer): Fokus hilang, sudah ada sebelum T23: sidebar disembunyikan saat fokus di kolom Cari, lalu Cmd+B tidak bekerja lagi; klik area kosong baris atas, lalu ketikan berikutnya hilang. Usul: kembalikan fokus ke editor
 - 2026-12-23 (dari T23, Reviewer): Penjaga klik ganda baris atas juga menahan klik sah di tombol yang sama dalam 0,5 detik (posisi, Esc, posisi lagi). Usul saat T28: teruskan tekanan yang mendarat di tombol, tahan hanya yang mendarat di tempat lain
+- 2026-12-23 (dari T24, Reviewer): Kolom cari tetap mencari di file lama, sudah ada sebelum T24: saat file aktif di tengah daftar ditutup atau preview diganti preview lain, `activate` hanya membandingkan indeks. Usul: bandingkan ID dokumen, bersama T27
+- 2026-12-23 (dari T24, Reviewer): Garis pembatas 1 px (#181A1F) antara sidebar dan halaman memutus baris aktif dari halaman kode, sedangkan mockup tidak punya garis. Usul: hilangkan lewat `with_handle_appearance`, area gesernya tetap
+- 2026-12-23 (dari T24, Reviewer): Folder pada nama kembar dibatasi separuh baris walaupun masih ada ruang kosong, dan di sidebar 160 px namanya hampir hilang (`i...`). Kosmetik. Usul: batas separuh hanya kalau keduanya tidak muat
 
 ## Log keputusan
 
@@ -386,6 +394,12 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-23 (T23): Ke Baris (T23): `on_ok` menutup dialog sendiri dan mengembalikan `false`, seperti dialog nama file di T22. Kalau `true`, fokus direbut 250 ms kemudian
 - 2026-12-23 (T23): `TestWindow` GPUI panic saat window digeser, tetapi diam saat klik ganda title bar. Untuk tombol yang pindah saat diklik, uji tekan kedua dengan `click_count: 2` lalu geser (T23)
 - 2026-12-23 (T23): T23 menyentuh `kilat-theme/src/vscode.rs` di luar story: `focusBorder` yang transparan penuh diganti `textLink.foreground`, dan `on_accent` menilai aksen seperti yang terlihat, supaya tanda menyala terbaca di tema VS Code
+- 2026-12-23 (T24): Daftar Terbuka (T24): `uniform_list` setinggi isinya sampai 40% sidebar, di `editor_pane/open_files.rs`. Baris aktif ditampilkan saat file dibuka atau berganti dan saat tinggi window berubah, jadi gulir manual tidak ditarik balik
+- 2026-12-23 (T24): Klik ganda (T24): klik kedua ditangkap di tingkat window dan menjadi milik file yang pertama diklik, karena barisnya bergeser saat daftar Terbuka berubah. Berlaku untuk tree, daftar Terbuka, dan hasil pencarian
+- 2026-12-23 (T24): Menahan baris (T24): `hold_rows` menggeser gulir list sebesar pergeseran tepi atasnya. Tepi itu (`ListTop`) disimpan pemilik list supaya bertahan selama tersembunyi; list yang isinya diganti harus kembali ke baris pertama sendiri
+- 2026-12-23 (T24): Tree mulai ditahan setelah barisnya ada dan file awal selesai dimuat (T24): GPUI menggambar window baru sekali sebelum `open_window` selesai, jadi file dari Finder datang sesudah gambar pertama
+- 2026-12-23 (T24): Nama kembar (T24): ditulis bagian akhir path terpendek yang tidak dimiliki kembarannya (`app/src`, `core/src`). Kalau tidak muat, nama terpotong dulu, berbeda dari mockup, supaya barisnya tetap bisa dibedakan
+- 2026-12-23 (T24): T24 menyentuh `frame_time.rs` di luar story: hanya komentar yang masih menyebut tab
 
 ## Perubahan
 
