@@ -241,13 +241,19 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 40m, review 15m, perbaikan 8m24s, re-review 16m; total 1j19m (terukur 4774s) — aktif ~1621s, jeda 0s, tidak diketahui 3423s
-- [ ] **T25. Cari di project sebagai halaman** (M)
+- [x] **T25. Cari di project sebagai halaman** (M)
   - AC1: baris "Cari file" dan "Cari di project" di atas daftar Terbuka sama dengan Cmd+P dan Cmd+Shift+F; pilihan EXPLORER/CARI hilang
   - AC2: kolom isian, pilihan huruf besar dan regex, serta jumlah ("21 hasil di 7 file") ada di baris atas; hasil mengisi halaman dan sidebar tidak berubah; Esc kembali ke file semula beserta kursor dan fokusnya
   - AC3: hasil dikelompokkan per file (tanda, nama, folder, jumlah), nomornya sejajar dengan nomor baris kode, dan baris panjang dipotong di sekitar kecocokan
   - AC4: panah memindahkan pilihan; Enter dan klik membuka file di baris dan kolom tepat (test T13 disesuaikan dan lulus)
+  - AC5: kalau elemen yang memegang fokus hilang dari layar (sidebar disembunyikan, file diganti atau ditutup, tombol find bar di balik halaman pencarian), fokus pindah ke halaman yang tampil; pintasan dan ketikan tetap bekerja
   - Verifikasi: dasar
   - Depends on: T22, T23
+  <details><summary>3 verifikasi lulus · review lulus · 10 file</summary><pre>
+  - Bukti: {"head":"0783829734cf702d90a534e4d533df3e74a21329","checks":{"script/verify.sh":{"outcome":"pass","result":"VERIFY OK: fmt, clippy, 205 test lulus, 0 gagal, 3 diabaikan; release 28,2 MiB","at":"2026-12-23T12:06:16Z"},"cargo test --release -p kilat-app typing_frame_time -- --ignored":{"outcome":"pass","result":"200 frame: p50 2,7 ms, p99 9,0 ms, max 15,0 ms (batas 16 ms)","at":"2026-12-23T12:06:16Z"},"cargo test -p kilat-app -- --ignored ui_shots":{"outcome":"pass","result":"Gambar uji dibuat; cari-1280x800.png diperiksa, sesuai mockup","at":"2026-12-23T12:06:16Z"}},"review":{"tree":"f14b178df6b72abee3d71cb3188645f2dc7ac522","verdict":"pass","note":"Re-review 3 (disetujui user), reviewer terpisah: AC1-AC5 lulus, tanpa blocker, verify.sh lulus, 4.904 langkah acak tanpa fokus hilang. Dua catatan masuk Kandidat","files":["crates/kilat-app/src/assets.rs","crates/kilat-app/src/editor_pane.rs","crates/kilat-app/src/editor_pane/open_files.rs","crates/kilat-app/src/frame_time.rs","crates/kilat-app/src/main.rs","crates/kilat-app/src/project_search.rs","crates/kilat-app/src/root.rs","crates/kilat-app/src/top_bar.rs","crates/kilat-app/src/ui_shots.rs","crates/kilat-search/src/project.rs"],"at":"2026-12-23T12:06:17Z"}}
+  </pre></details>
+
+  - Durasi: dev 1j15m, review 19m, perbaikan 27m, re-review 52m; total 2j53m (terukur 10380s) — aktif ~1862s, jeda 1672s, tidak diketahui 8617s
 - [ ] **T26. Warna sintaks di hasil pencarian** (M)
   - AC1: warna tiap baris hasil sama dengan di editor, karena dihitung dari seluruh isi file di background, hanya untuk file yang terlihat di layar
   - AC2: teks hasil tampil dulu tanpa warna; menggulir 10.000 hasil: frame terlama < 16 ms
@@ -302,17 +308,18 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-23 (dari perencanaan T20): `editor.line_height` di `settings.toml` dibaca dan divalidasi, tetapi tidak dipakai editor; mengubahnya tidak berpengaruh.
 - 2026-12-23 (dari perencanaan T20): dokumen ini melewati 300 baris; padatkan Log keputusan T1–T19.
 - 2026-12-23 (dari T20, Reviewer): Reviewer T20: urutan tab saat membuka beberapa file sekaligus (argumen CLI, Finder, Cmd+O) mengikuti urutan selesai dimuat, bukan urutan yang diminta. Relevan untuk daftar Terbuka di T24
-- 2026-12-23 (dari T20, Reviewer): Batas 100 ms di `kilat-syntax/tests/perf.rs` ikut diperiksa di `script/verify.sh`, jadi gagal saat mesin sibuk. Usul: periksa batasnya hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
+- 2026-12-23 (dari T20 dan T21, Reviewer): Batas waktu di `kilat-syntax/tests/perf.rs` dan `external_change_is_reported_quickly` gagal saat mesin sibuk. Usul: periksa hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
 - 2026-12-23 (dari T20, Reviewer): Dependency `tracing` di `kilat-syntax` tidak dipakai; Cargo memberi peringatan
-- 2026-12-23 (dari T21, Reviewer): Temuan Developer: ukuran kolom nomor baris 44 px + jarak 20 px di acuan belum punya task, dan gpui-component menghitung lebarnya sendiri (lebar digit + 6 px). Putuskan sebelum T25, karena AC3 T25 menyejajarkan nomornya
-- 2026-12-23 (dari T21, Reviewer): Test `external_change_is_reported_quickly` (kilat-workspace) gagal saat mesin sibuk; perbaiki bersama batas waktu di `kilat-syntax/tests/perf.rs`
-- 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: `guide` jatuh ke `border`, jadi garis indentasi hampir tidak terlihat (One Dark Pro 1,13:1, GitHub Dark 1,06:1). Usul: pakai `tree.indentGuidesStroke`, lalu bawaan VS Code
-- 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: tema terang tanpa `editor.foreground` mendapat tulisan #D4D4D4. Usul: warna bawaan mengikuti `type`, dan `tokenColors` tanpa scope dibaca sebagai warna tulisan
-- 2026-12-23 (dari T23, Reviewer): Fokus hilang, sudah ada sebelum T23: sidebar disembunyikan saat fokus di kolom Cari, lalu Cmd+B tidak bekerja lagi; klik area kosong baris atas, lalu ketikan berikutnya hilang. Usul: kembalikan fokus ke editor
+- 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: `guide` jatuh ke `border` (One Dark Pro 1,13:1), dan tema terang tanpa `editor.foreground` mendapat #D4D4D4. Usul: `tree.indentGuidesStroke`, bawaan menurut `type`, `tokenColors` tanpa scope
+- 2026-12-23 (dari T23 dan T25, Reviewer): Ketikan hilang karena fokusnya di window, bug lama: setelah klik area kosong baris atas, dan di file yang dibuka setelah semua file ditutup dengan find bar tampil. Usul: kembalikan fokus ke editor
 - 2026-12-23 (dari T23, Reviewer): Penjaga klik ganda baris atas juga menahan klik sah di tombol yang sama dalam 0,5 detik (posisi, Esc, posisi lagi). Usul saat T28: teruskan tekanan yang mendarat di tombol, tahan hanya yang mendarat di tempat lain
 - 2026-12-23 (dari T24, Reviewer): Kolom cari tetap mencari di file lama, sudah ada sebelum T24: saat file aktif di tengah daftar ditutup atau preview diganti preview lain, `activate` hanya membandingkan indeks. Usul: bandingkan ID dokumen, bersama T27
 - 2026-12-23 (dari T24, Reviewer): Garis pembatas 1 px (#181A1F) antara sidebar dan halaman memutus baris aktif dari halaman kode, sedangkan mockup tidak punya garis. Usul: hilangkan lewat `with_handle_appearance`, area gesernya tetap
 - 2026-12-23 (dari T24, Reviewer): Folder pada nama kembar dibatasi separuh baris walaupun masih ada ruang kosong, dan di sidebar 160 px namanya hampir hilang (`i...`). Kosmetik. Usul: batas separuh hanya kalau keduanya tidak muat
+- 2026-12-23 (dari T25, Reviewer): Hasil pencarian tidak diperbarui saat file berubah (Enter kini membuka hasil), hilang di setiap ketikan, dan urutan filenya bisa berubah. Usul bersama T26: cari ulang lewat watcher, tahan hasil lama, urutkan menurut path
+- 2026-12-23 (dari T25, Reviewer): Cmd+W di halaman pencarian menutup file aktif di daftar Terbuka yang sedang tidak tampil, bukan halamannya, seperti sebelum T25. Putuskan bersama user
+- 2026-12-23 (dari T25, Reviewer): Membuka hasil yang jauh di kanan (misalnya kolom 606) tidak menggulir editor ke samping: kursornya benar, tetapi di luar layar. Sudah ada sebelum T25
+- 2026-12-23 (dari T25, Reviewer): Palet Cari file, usul bersama T28: Tab membawa fokus keluar dari palet (Esc lalu tidak menutupnya), dan huruf yang diketik sebelum file pilihan tampil masuk ke file lama (0–81 ms di log app; sebelum T25 hurufnya hilang)
 
 ## Log keputusan
 
@@ -400,6 +407,13 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-23 (T24): Tree mulai ditahan setelah barisnya ada dan file awal selesai dimuat (T24): GPUI menggambar window baru sekali sebelum `open_window` selesai, jadi file dari Finder datang sesudah gambar pertama
 - 2026-12-23 (T24): Nama kembar (T24): ditulis bagian akhir path terpendek yang tidak dimiliki kembarannya (`app/src`, `core/src`). Kalau tidak muat, nama terpotong dulu, berbeda dari mockup, supaya barisnya tetap bisa dibedakan
 - 2026-12-23 (T24): T24 menyentuh `frame_time.rs` di luar story: hanya komentar yang masih menyebut tab
+- 2026-12-23 (T25): Halaman Cari di project (T25): menggantikan halaman file di root (`search_open`). Hasilnya memakai `v_virtual_list`, karena tinggi judul file (40 px) dan baris kode berbeda
+- 2026-12-23 (T25): Meninggalkan halaman pencarian (T25): baru setelah file yang diminta tampil atau gagal dibuka (`FileRequested`, lalu `ActiveChanged` atau `LoadFailed`), supaya file sebelumnya tidak sempat terlihat
+- 2026-12-23 (T25): Fokus di halaman pencarian (T25): yang jatuh ke tree atau area kosong kembali ke kolom isian lewat `cx.on_focus`, dan Esc ditangani window supaya bekerja setelah Tab. Window uji kini diaktifkan, karena peristiwa fokus butuh itu
+- 2026-12-23 (T25): Fokus yang hilang (T25, AC5, disetujui user): `on_focus_lost` di window memindahkannya ke halaman yang tampil. Satu aturan untuk semua, bukan perbaikan per tombol; sebelumnya semua pintasan mati sampai window diklik
+- 2026-12-23 (T25): Kolom nomor hasil (T25, disetujui user): lebarnya dihitung seperti di editor, bukan 44 + 20 px. Satu lebar untuk semua hasil; bergeser satu digit dari kode kalau jumlah baris filenya lebih banyak digit
+- 2026-12-23 (T25): Enter di kolom pencarian (T25, AC4) membuka hasil terpilih; sebelumnya mengulang pencarian. Hasil dan gulirannya bertahan saat halamannya dibuka lagi
+- 2026-12-23 (T25): Baris panjang (T25): `line_match` menyimpan paling banyak 200 huruf sebelum kecocokan pertama, lalu halaman memotong lagi menurut lebar window
 
 ## Perubahan
 
@@ -409,3 +423,4 @@ Diisi saat scope atau asumsi berubah. Format: tanggal, apa yang berubah, kenapa,
 - 2026-12-23: user memilih "Arah baru" setelah usulan pertama dinilai belum pas. Ini menggantikan "Layout v1 sengaja mirip VS Code" di PRD. Tampilan status bar (T1), tab bar (T6), panel CARI (T13), dan title bar (T18) diganti lewat T23–T25; perilaku dan test-nya dipertahankan. T20–T31 ditambahkan dan disetujui user pada tanggal yang sama. G2, T5b, dan U-1 tidak berubah.
 - 2026-12-23: T22 mendapat AC4 (warna seleksi tema VS Code) dari Kandidat T21, disetujui user, karena baris aktif di tree memakai warna itu.
 - 2026-12-23: T23 mendapat AC6 (lebar sidebar, dari Log T20 dan T22) dan AC7 (Ke Baris menerima ketikan, dari Kandidat T22), disetujui user.
+- 2026-12-23: T25 mendapat AC5 (fokus yang hilang, dari Kandidat prioritas tinggi) dan satu putaran perbaikan di luar batas dua putaran, disetujui user. Blocker di re-review 2/2 dan dua bug lama punya penyebab yang sama: fokus tertinggal di elemen yang sudah tidak digambar.

@@ -38,10 +38,12 @@ pub(super) enum Clicked {
 
 impl EditorPane {
     /// Judul dan daftarnya, kalau ada file yang terbuka. Dua elemen terpisah
-    /// supaya batas tinggi daftarnya dihitung dari tinggi sidebar.
+    /// supaya batas tinggi daftarnya dihitung dari tinggi sidebar. Baris file
+    /// aktif hanya menyala selama halamannya tampil (`page_shown`).
     pub fn render_open_files(
         &mut self,
         root: Option<PathBuf>,
+        page_shown: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<[AnyElement; 2]> {
@@ -66,7 +68,7 @@ impl EditorPane {
             self.documents.len(),
             cx.processor(move |this, range: Range<usize>, _, cx| {
                 range
-                    .map(|ix| this.render_open_file(ix, root.as_deref(), cx))
+                    .map(|ix| this.render_open_file(ix, root.as_deref(), page_shown, cx))
                     .collect::<Vec<_>>()
             }),
         )
@@ -82,6 +84,7 @@ impl EditorPane {
         &self,
         ix: usize,
         root: Option<&Path>,
+        page_shown: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let doc = &self.documents[ix];
@@ -91,10 +94,17 @@ impl EditorPane {
         let theme = theme::active(cx);
         let colors = &theme.colors;
         let active = self.active == Some(ix);
-        let (text, hover) = if active {
-            (hsla(colors.strong), colors.background)
+        let lit = active && page_shown;
+        let text = if active {
+            colors.strong
         } else {
-            (hsla(colors.foreground), colors.row_hover)
+            colors.foreground
+        };
+        let text = hsla(text);
+        let hover = if lit {
+            colors.background
+        } else {
+            colors.row_hover
         };
 
         let mark = language_mark(doc.language, &theme);
@@ -110,7 +120,7 @@ impl EditorPane {
             .font_weight(FontWeight::BOLD)
             .text_xs()
             .map(|el| {
-                if active {
+                if lit {
                     el.bg(hsla(colors.accent))
                         .text_color(hsla(theme.on_accent()))
                 } else {
@@ -127,7 +137,7 @@ impl EditorPane {
             .child(
                 div()
                     .truncate()
-                    .when(active, |el| el.font_weight(FontWeight::SEMIBOLD))
+                    .when(lit, |el| el.font_weight(FontWeight::SEMIBOLD))
                     .when(doc.preview, |el| el.italic())
                     .child(name.clone()),
             )
@@ -215,15 +225,15 @@ impl EditorPane {
                     .rounded_l_md()
                     .text_sm()
                     .text_color(text)
-                    .when(active, |el| el.bg(hsla(colors.background)))
+                    .when(lit, |el| el.bg(hsla(colors.background)))
                     .group_hover("open-file", |style| style.bg(hsla(hover)))
                     .child(label)
                     .child(end),
             )
     }
 
-    /// Mengamati setiap klik di window, juga saat daftarnya belum tampil.
-    pub(super) fn watch_clicks(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Mengamati setiap klik di window, jadi harus selalu digambar.
+    pub fn watch_clicks(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let pane = cx.weak_entity();
         canvas(
             |_, _, _| {},

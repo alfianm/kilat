@@ -17,6 +17,8 @@ use crate::{SearchError, SearchQuery};
 pub const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 /// Teks baris yang ditampilkan dipotong ke panjang ini.
 const MAX_LINE_CHARS: usize = 400;
+/// Paling banyak sekian karakter di antaranya mendahului kecocokan pertama.
+const MAX_CHARS_BEFORE: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineMatch {
@@ -24,9 +26,9 @@ pub struct LineMatch {
     pub line: u32,
     /// Kolom 0-based kecocokan pertama, dalam unit UTF-16 (posisi kursor editor).
     pub column: u32,
-    /// Teks baris (dipotong), untuk ditampilkan.
+    /// Teks di sekitar kecocokan pertama, tanpa indentasi, untuk ditampilkan.
     pub text: String,
-    /// Rentang byte setiap kecocokan di dalam `text`.
+    /// Rentang byte setiap kecocokan di dalam `text`; yang pertama selalu ada.
     pub ranges: Vec<Range<usize>>,
 }
 
@@ -156,28 +158,33 @@ pub fn search_project(
 
 fn line_match(regex: &regex::Regex, line_number: u64, text: &str) -> Option<LineMatch> {
     let text = text.trim_end_matches(['\n', '\r']);
-    let ranges: Vec<Range<usize>> = regex
+    let mut ranges = regex
         .find_iter(text)
-        .filter(|found| !found.is_empty())
         .map(|found| found.range())
-        .collect();
-    let first = ranges.first()?.start;
+        .filter(|range| !range.is_empty())
+        .peekable();
+    let first = ranges.peek()?.start;
     let column = text[..first].encode_utf16().count() as u32;
 
-    // Potong teks panjang tanpa memotong karakter; buang rentang di luar.
-    let shown_end = text
+    // Kecocokan pertama selalu ikut, juga kalau letaknya di indentasi.
+    let indent = text.len() - text.trim_start().len();
+    let start = text[..first]
+        .char_indices()
+        .nth_back(MAX_CHARS_BEFORE - 1)
+        .map_or(0, |(ix, _)| ix)
+        .max(indent.min(first));
+    let end = text[start..]
         .char_indices()
         .nth(MAX_LINE_CHARS)
-        .map_or(text.len(), |(ix, _)| ix);
-    let shown = &text[..shown_end];
+        .map_or(text.len(), |(ix, _)| start + ix);
     let ranges = ranges
-        .into_iter()
-        .filter(|range| range.end <= shown_end)
+        .take_while(|range| range.start < end)
+        .map(|range| range.start - start..range.end.min(end) - start)
         .collect();
     Some(LineMatch {
         line: line_number.saturating_sub(1) as u32,
         column,
-        text: shown.to_string(),
+        text: text[start..end].to_string(),
         ranges,
     })
 }
@@ -269,6 +276,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(count.into_inner(), 3);
+    }
+
+    /// AC T25: teksnya diambil di sekitar kecocokan pertama tanpa memotong
+    /// karakter, dan rentangnya tetap menunjuk kecocokan yang sama.
+    #[test]
+    fn shown_text_surrounds_the_first_match() {
+        let far = "é".repeat(5000);
+        let cases = [
+            // (baris, teks yang ditampilkan, kecocokan di dalamnya, kolom)
+            (
+                "\t  let needle = 1;".to_string(),
+                "let needle = 1;".to_string(),
+                vec!["needle"],
+                7,
+            ),
+            (
+                format!("{far}needle{far}"),
+                format!("{}needle{}", "é".repeat(200), "é".repeat(194)),
+                vec!["needle"],
+                5000,
+            ),
+            (
+                format!("needle{}needle{far}", "é".repeat(390)),
+                format!("needle{}need", "é".repeat(390)),
+                vec!["needle", "need"],
+                0,
+            ),
+        ];
+        let regex = SearchQuery::literal("needle").compile().unwrap();
+        for (line, text, matched, column) in cases {
+            let found = line_match(&regex, 1, &format!("{line}\r\n")).unwrap();
+            assert_eq!((found.text.as_str(), found.column), (&*text, column));
+            let ranges = found.ranges.into_iter();
+            let shown: Vec<_> = ranges.map(|range| &found.text[range]).collect();
+            assert_eq!(shown, matched);
+        }
+
+        // Kecocokan yang dimulai di indentasi tetap utuh.
+        let indented = SearchQuery::literal("  let").compile().unwrap();
+        let found = line_match(&indented, 1, "      let x;\n").unwrap();
+        assert_eq!((found.text.as_str(), found.column), ("  let x;", 4));
+        assert_eq!(&found.text[found.ranges[0].clone()], "  let");
     }
 
     #[test]

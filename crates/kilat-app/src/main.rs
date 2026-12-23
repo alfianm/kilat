@@ -232,6 +232,7 @@ fn bind_global_keys(keymap: &Keymap, cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(open_folder);
     find_bar::bind_keys(cx);
+    project_search::bind_keys(cx);
     quick_open::bind_keys(cx);
     keymap::bind(keymap, cx);
     set_menus(cx);

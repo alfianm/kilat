@@ -7,7 +7,7 @@ use gpui_kit::{
     assets::{Assets, icon_assets},
 };
 
-icon_assets!(ExtraIcons, [FilePlus, FolderPlus]);
+icon_assets!(ExtraIcons, [FilePlus, FolderPlus, TextSearch]);
 
 pub struct AppAssets;
 
@@ -35,7 +35,13 @@ mod tests {
     /// Ikon di luar daftar bawaan tampil kosong kalau tidak ditanam.
     #[test]
     fn icons_used_by_the_app_are_embedded() {
-        for icon in [IconName::FilePlus, IconName::FolderPlus, IconName::Folder] {
+        for icon in [
+            IconName::FilePlus,
+            IconName::FolderPlus,
+            IconName::Folder,
+            IconName::Search,
+            IconName::TextSearch,
+        ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "{path}");
         }

@@ -89,6 +89,10 @@ const MAX_CLOSED: usize = 20;
 pub enum EditorPaneEvent {
     /// Dokumen aktif berganti (atau ditutup semua).
     ActiveChanged(Option<PathBuf>),
+    /// User membuka atau berpindah ke file ini; isinya bisa masih dimuat.
+    FileRequested(PathBuf),
+    /// File ini gagal dibuka; pesannya tampil di halaman file.
+    LoadFailed(PathBuf),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +235,7 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        cx.emit(EditorPaneEvent::FileRequested(path.clone()));
         if !permanent {
             self.clicked = Some(Clicked::File(path.clone()));
         }
@@ -270,6 +275,7 @@ impl EditorPane {
                     Err(err) => {
                         tracing::warn!("{err}");
                         this.error = Some(err.to_string().into());
+                        cx.emit(EditorPaneEvent::LoadFailed(path));
                         cx.notify();
                     }
                 }
@@ -516,6 +522,8 @@ impl EditorPane {
             return;
         };
         let next = (active as isize + delta).rem_euclid(len as isize) as usize;
+        let path = self.documents[next].path.clone();
+        cx.emit(EditorPaneEvent::FileRequested(path));
         self.activate(next, window, cx);
     }
 
@@ -1198,7 +1206,6 @@ impl EditorPane {
 
 impl Render for EditorPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let watch_clicks = self.watch_clicks(cx);
         let conflict = self
             .active_document()
             .and_then(|doc| doc.disk_conflict)
@@ -1218,7 +1225,6 @@ impl Render for EditorPane {
             .on_action(cx.listener(Self::toggle_soft_wrap))
             .size_full()
             .bg(theme.background)
-            .child(watch_clicks)
             .when_some(
                 self.find_bar
                     .clone()

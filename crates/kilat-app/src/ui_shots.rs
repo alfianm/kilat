@@ -1,5 +1,5 @@
-//! Gambar window utama, daftar Terbuka, dan tree ke `target/ui-shots` untuk
-//! memeriksa tampilan tanpa merekam layar (T20).
+//! Gambar window utama, daftar Terbuka, tree, dan halaman pencarian ke
+//! `target/ui-shots` untuk memeriksa tampilan tanpa merekam layar (T20).
 //!
 //! GPUI menggambar isi window dengan Metal ke tekstur, bukan ke layar, dan
 //! teksnya memakai CoreText asli. Saat membaca gambarnya, ingat bahwa:
@@ -12,7 +12,7 @@ use std::{
     os::unix::fs::symlink,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use gpui_apple::{AppleTextSystem, metal_renderer::MetalHeadlessRenderer};
@@ -22,13 +22,13 @@ use gpui_kit::{
     component::{Theme, ThemeMode},
     point, px, size,
 };
-use kilat_config::Settings;
+use kilat_config::{Keymap, Settings};
 use kilat_syntax::{Scope, language};
-use kilat_theme::Theme as KilatThemeData;
+use kilat_theme::{Rgba, Theme as KilatThemeData};
 use kilat_workspace::Workspace;
 
 use crate::{
-    ToggleSidebar,
+    FindInProject, ToggleSidebar,
     assets::AppAssets,
     file_tree::FileTreeView,
     fonts,
@@ -69,6 +69,12 @@ fn ui_shots() {
     draw_main_window(&project, size(px(1280.), px(800.)), false, &out);
     draw_open_files(&project, &dir.join("terbuka.png"));
     draw_tree(&dir.join("tree.png"));
+    // Kecocokan pertama `dict` ada di kolom 42, di luar halaman selebar 368 px.
+    for ((width, height), query) in SIZES.into_iter().zip(["dict", "invoice", "invoice"]) {
+        let out = dir.join(format!("cari-{width}x{height}.png"));
+        let window_size = size(px(width.into()), px(height.into()));
+        draw_search(&project, query, window_size, &out);
+    }
 }
 
 /// Urutannya sama dengan `main`, tetapi dengan setelan bawaan supaya gambarnya
@@ -85,6 +91,7 @@ pub(crate) fn start_app(settings: &Settings) -> (HeadlessAppContext, KilatThemeD
         Theme::change(ThemeMode::Dark, None, cx);
         theme::apply(&theme, cx);
         fonts::apply_editor_font(&settings.editor, cx);
+        crate::keymap::bind(&Keymap::default(), cx);
     });
     (cx, theme)
 }
@@ -262,6 +269,57 @@ fn draw_open_files(project: &Path, out: &Path) {
         let pixel = image.get_pixel(x, first + row * 56 + 10).0;
         let expected = [expected.r, expected.g, expected.b, 255];
         assert_eq!(pixel, expected, "{what}");
+    }
+}
+
+/// Halaman pencarian untuk `query`, dengan hasil pertama terpilih.
+fn draw_search(project: &Path, query: &'static str, window_size: Size<Pixels>, out: &Path) {
+    let settings = Settings::default();
+    let (mut cx, theme) = start_app(&settings);
+    let (window, _) = open_project(project, settings, &mut cx);
+    resize(window, window_size, &mut cx);
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_action(Box::new(FindInProject), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        for ix in 0..query.len() {
+            let keystroke = Keystroke::parse(&query[ix..=ix]).unwrap();
+            window.dispatch_keystroke(keystroke, cx);
+        }
+    })
+    .unwrap();
+    cx.advance_clock(Duration::from_millis(300));
+    cx.run_until_parked();
+    let image = cx.capture_screenshot(window).unwrap();
+    image.save(out).unwrap();
+
+    let is = |x, y, color: Rgba| image.get_pixel(x, y).0 == [color.r, color.g, color.b, 255];
+    // Baris terpilih memenuhi lebar halaman, dan kecocokannya terlihat.
+    let edge = image.width() - 10;
+    let selected: Vec<_> = (0..image.height())
+        .filter(|y| is(edge, *y, theme.colors.line_highlight))
+        .collect();
+    assert_eq!(
+        selected.len(),
+        40,
+        "tinggi baris terpilih di {}",
+        out.display()
+    );
+    let page = 273 * 2..image.width();
+    let match_shown = selected
+        .iter()
+        .any(|y| page.clone().any(|x| is(x, *y, theme.colors.accent)));
+    assert!(match_shown, "kecocokan tidak terlihat di {}", out.display());
+    // Yang menyala di sidebar adalah "Cari di project", bukan file aktif, yang
+    // ada di baris keempat daftar Terbuka.
+    let active_file = 44 + 2 * 28 + 40 + 3 * 28;
+    for (row, expected, what) in [
+        (44 + 28, theme.colors.background, "Cari di project"),
+        (active_file, theme.colors.sidebar, "file aktif"),
+    ] {
+        assert!(is(29, 2 * row + 10, expected), "latar baris {what}");
     }
 }
 

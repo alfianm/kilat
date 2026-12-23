@@ -1,6 +1,7 @@
 //! Baris atas window, menggantikan title bar dan status bar. Di atas sidebar:
 //! tombol window, nama folder, dan tombol sidebar. Di atas kode: file aktif,
-//! posisi kursor, dan bahasanya.
+//! posisi kursor, dan bahasanya. Isi baris atas halaman Cari di project ada di
+//! `project_search`.
 
 use std::{path::Path, sync::Arc};
 
@@ -124,17 +125,16 @@ pub fn sidebar_bar(
     bar(content, colors.sidebar)
 }
 
-/// `toggle` hanya diisi saat sidebar disembunyikan: tombol window dan tombol
-/// sidebar pindah ke sini.
-pub fn page_bar(
-    page: Option<Page>,
+/// Awal baris atas halaman: `mark` di dalam kotak berwarna aksen. `toggle` hanya
+/// diisi saat sidebar disembunyikan: tombol window dan tombol sidebar pindah ke
+/// sini.
+pub fn page_start(
+    mark: Option<impl IntoElement>,
     toggle: Option<Button>,
-    go_to_line: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> TitleBar {
+) -> Div {
     let theme = theme::active(cx);
-    let colors = &theme.colors;
     let (mark_column, mark_gap) = if toggle.is_some() {
         (30., 10.)
     } else {
@@ -145,35 +145,55 @@ pub fn page_bar(
     } else {
         WINDOW_BUTTONS_END + 14.
     };
-    let content = h_flex()
-        .pr_5()
-        .when_some(toggle, |content, toggle| {
-            content.pl(px(left)).child(clickable(toggle, window, cx))
+    h_flex()
+        .flex_none()
+        .h(px(HEIGHT))
+        .when_some(toggle, |start, toggle| {
+            start.pl(px(left)).child(clickable(toggle, window, cx))
         })
-        .when_some(page, |content, page| {
-            let path = Path::new(&page.folder).join(&page.name);
-            let path = path.display().to_string();
+        .when_some(mark, |start, mark| {
             let mark = div()
                 .flex()
                 .items_center()
                 .justify_center()
                 .size(px(22.))
                 .rounded_md()
-                .bg(hsla(colors.accent))
+                .bg(hsla(theme.colors.accent))
                 .text_color(hsla(theme.on_accent()))
-                .font_family(cx.theme().mono_font_family.clone())
-                .font_weight(FontWeight::BOLD)
-                .text_size(px(13.))
-                .child(page.mark);
+                .child(mark);
+            start.child(
+                h_flex()
+                    .flex_none()
+                    .justify_end()
+                    .w(px(mark_column))
+                    .mr(px(mark_gap))
+                    .child(mark),
+            )
+        })
+}
+
+pub fn page_bar(
+    page: Option<Page>,
+    toggle: Option<Button>,
+    go_to_line: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> TitleBar {
+    let colors = &theme::active(cx).colors;
+    let mark = page.as_ref().map(|page| {
+        div()
+            .font_family(cx.theme().mono_font_family.clone())
+            .font_weight(FontWeight::BOLD)
+            .text_size(px(13.))
+            .child(page.mark)
+    });
+    let content = h_flex()
+        .pr_5()
+        .child(page_start(mark, toggle, window, cx))
+        .when_some(page, |content, page| {
+            let path = Path::new(&page.folder).join(&page.name);
+            let path = path.display().to_string();
             content
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .justify_end()
-                        .w(px(mark_column))
-                        .mr(px(mark_gap))
-                        .child(mark),
-                )
                 .child(
                     div()
                         .id("page-name")
@@ -225,6 +245,11 @@ pub fn page_bar(
     bar(content, colors.background)
 }
 
+/// Angka selebar sama, supaya teksnya tidak bergeser saat angkanya berubah.
+pub fn tabular() -> FontFeatures {
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+}
+
 /// Posisi kursor dan bahasa. Yang tidak muat turun ke baris kedua, yang tidak
 /// terlihat: bahasa dulu, lalu posisi, baru sesudahnya nama file terpotong.
 fn page_details(
@@ -235,7 +260,6 @@ fn page_details(
     cx: &mut App,
 ) -> Div {
     const HEIGHT: f32 = 26.;
-    let tabular = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
     div()
         .debug_selector(|| "page-details".into())
         .flex()
@@ -260,7 +284,7 @@ fn page_details(
                     div()
                         .debug_selector(|| position.clone())
                         .text_size(px(13.))
-                        .font_features(tabular)
+                        .font_features(tabular())
                         .child(position),
                 )
                 .on_click(go_to_line),
@@ -280,17 +304,33 @@ fn page_details(
 /// [`TitleBar`] menangani geser window dan klik ganda. Isinya `absolute` supaya
 /// tidak ikut jarak bawaannya dan nama yang panjang bisa terpotong.
 fn bar(content: Div, background: Rgba) -> TitleBar {
-    TitleBar::new()
+    empty_bar(background)
         .h(px(HEIGHT))
-        .pl_0()
-        .border_b_0()
-        .bg(hsla(background))
         .child(content.absolute().inset_0())
+}
+
+/// Seperti [`bar`], tetapi menjadi lebih tinggi kalau isinya tidak muat sebaris.
+pub fn growing_bar(content: Div, background: Rgba, window: &Window) -> TitleBar {
+    // Jarak kiri yang ditambahkan `TitleBar` di layar penuh.
+    let inset = if window.is_fullscreen() { 0.75 } else { 0. };
+    empty_bar(background).h_auto().min_h(px(HEIGHT)).child(
+        // Lebar dasar nol dan `overflow_hidden` membuat isinya mengikuti
+        // lebar window. Tanpa itu `TitleBar` selebar isinya.
+        content
+            .flex_1()
+            .flex_basis(px(0.))
+            .overflow_hidden()
+            .ml(rems(-inset)),
+    )
+}
+
+fn empty_bar(background: Rgba) -> TitleBar {
+    TitleBar::new().pl_0().border_b_0().bg(hsla(background))
 }
 
 /// Tombol tanpa latar. Warna sorotnya tidak memakai `ghost`, yang hampir tidak
 /// terlihat di atas latar kode.
-fn button(id: &'static str, cx: &App) -> Button {
+pub fn button(id: &'static str, cx: &App) -> Button {
     let hover = hsla(theme::active(cx).colors.guide);
     Button::new(id).custom(
         ButtonCustomVariant::new(cx)
@@ -305,7 +345,7 @@ fn button(id: &'static str, cx: &App) -> Button {
 ///
 /// Klik ganda dihitung sekali. Sesudah klik pertama tombolnya pindah atau
 /// tertutup dialog, jadi klik berikutnya akan mengenai yang lain.
-fn clickable(button: Button, window: &mut Window, cx: &mut App) -> Div {
+pub fn clickable(button: Button, window: &mut Window, cx: &mut App) -> Div {
     // Dipakai bersama semua tombol: apakah klik terakhir dimulai di salah satunya.
     let pressed = window.use_keyed_state("top-bar-pressed", cx, |_, _| false);
     let press = pressed.clone();

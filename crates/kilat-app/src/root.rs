@@ -2,17 +2,19 @@
 //! bagian baris atasnya.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::Result;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Theme, TitleBar, WindowExt as _,
+    ActiveTheme as _, Icon, Sizable as _, Theme, TitleBar, WindowExt as _,
     button::Button,
     h_flex, h_resizable,
     input::{Input, InputState},
+    kbd::Kbd,
     resizable_panel, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,8 +29,9 @@ use crate::{
     ZoomReset,
     editor_pane::{EditorPane, EditorPaneEvent, PaneConfig},
     file_tree::{FileTreeEvent, FileTreeView},
-    project_search::{ProjectSearch, ProjectSearchEvent},
+    project_search::{self, ProjectSearch, ProjectSearchEvent},
     quick_open::{QuickOpen, QuickOpenEvent},
+    theme::{self, hsla},
     top_bar::{self, Page},
 };
 
@@ -84,18 +87,16 @@ pub struct MainWindowInit {
     pub started: Instant,
 }
 
-/// Isi sidebar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SidebarView {
-    Explorer,
-    Search,
-}
-
 pub struct KilatWindow {
     workspace: Option<Workspace>,
     pub(crate) file_tree: Entity<FileTreeView>,
     project_search: Entity<ProjectSearch>,
-    sidebar_view: SidebarView,
+    /// Halaman Cari di project tampil menggantikan halaman file.
+    search_open: bool,
+    /// File terakhir yang diminta user sejak halaman pencarian dibuka.
+    requested: Option<PathBuf>,
+    /// Kolom find bar yang dipakai saat halaman pencarian dibuka.
+    find_focus: Option<FocusHandle>,
     editor_pane: Entity<EditorPane>,
     sidebar_open: bool,
     /// Fokus root: menerima keybinding global saat tidak ada editor aktif.
@@ -185,10 +186,17 @@ impl KilatWindow {
             async {}
         })
         .detach();
+        let focus_handle = cx.focus_handle();
+        let tree_focus = file_tree.focus_handle(cx);
         let subscriptions = vec![
             cx.subscribe_in(&file_tree, window, Self::on_file_tree_event),
             cx.subscribe_in(&editor_pane, window, Self::on_editor_pane_event),
             cx.subscribe_in(&project_search, window, Self::on_project_search_event),
+            cx.on_focus(&tree_focus, window, Self::keep_search_focused),
+            cx.on_focus(&focus_handle, window, Self::keep_search_focused),
+            // Fokus yang hilang bersama elemennya, misalnya saat sidebar
+            // disembunyikan. Tanpa ini semua pintasan mati.
+            cx.on_focus_lost(window, |this, window, cx| this.focus_page(window, cx)),
         ];
         editor_pane.update(cx, |pane, cx| {
             for path in init.files {
@@ -204,7 +212,6 @@ impl KilatWindow {
             .as_ref()
             .filter(|_| init.watch_files)
             .and_then(|workspace| Self::watch_workspace(workspace, window, cx));
-        let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         // Bangun index quick open di background segera setelah window ada.
         let index_root = init.workspace.as_ref().map(|ws| ws.root().to_path_buf());
@@ -215,7 +222,9 @@ impl KilatWindow {
             workspace: init.workspace,
             file_tree,
             project_search,
-            sidebar_view: SidebarView::Explorer,
+            search_open: false,
+            requested: None,
+            find_focus: None,
             editor_pane,
             sidebar_open: true,
             focus_handle,
@@ -314,7 +323,7 @@ impl KilatWindow {
     }
 
     fn go_to_line(&mut self, _: &GoToLine, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editor_pane.read(cx).active_document().is_none() {
+        if !self.show_file(window, cx) {
             return;
         }
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("baris atau baris:kolom"));
@@ -374,11 +383,68 @@ impl KilatWindow {
         if self.workspace.is_none() {
             return;
         }
-        self.sidebar_open = true;
-        self.sidebar_view = SidebarView::Search;
+        if !self.search_open {
+            let focused = window.focused(cx);
+            self.find_focus = focused.filter(|_| focus_is_in("FindBar", window));
+        }
+        self.search_open = true;
+        self.requested = None;
+        self.quick_open_visible = false;
         self.project_search
-            .update(cx, |search, cx| search.focus(window, cx));
+            .update(cx, |search, cx| search.focus_and_select(window, cx));
         cx.notify();
+    }
+
+    /// Kembali dari halaman pencarian ke file semula. Kursornya tidak pernah
+    /// berubah; fokusnya kembali ke find bar kalau tadi di sana.
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = false;
+        match self.find_focus.take() {
+            Some(focus) => window.focus(&focus, cx),
+            None => self.focus_page(window, cx),
+        }
+        cx.notify();
+    }
+
+    /// Tinggalkan halaman pencarian kalau `path` diminta user dari sana.
+    /// Dipanggil setelah file itu tampil atau gagal dibuka, supaya file
+    /// sebelumnya tidak sempat terlihat.
+    fn show_requested(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open && self.requested.as_deref() == Some(path) {
+            self.find_focus = None;
+            self.close_search(window, cx);
+        }
+    }
+
+    /// Di halaman pencarian, fokus yang jatuh ke tree atau area kosong kembali
+    /// ke kolom isiannya.
+    fn keep_search_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open {
+            self.focus_page(window, cx);
+        }
+    }
+
+    /// Fokus ke halaman yang tampil: kolom pencarian atau file aktif.
+    fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open {
+            self.project_search
+                .update(cx, |search, cx| search.focus(window, cx));
+        } else if self.editor_pane.read(cx).active_document().is_some() {
+            self.editor_pane
+                .update(cx, |pane, cx| pane.focus_active(window, cx));
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    /// Tampilkan file aktif untuk perintah yang bekerja di dalamnya. `false`
+    /// kalau tidak ada file yang terbuka.
+    fn show_file(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let has_document = self.editor_pane.read(cx).active_document().is_some();
+        if has_document && self.search_open {
+            self.close_search(window, cx);
+        }
+        has_document
     }
 
     fn on_project_search_event(
@@ -398,6 +464,7 @@ impl KilatWindow {
                 self.editor_pane
                     .update(cx, |pane, cx| pane.open_at(path, position, window, cx));
             }
+            ProjectSearchEvent::Dismissed => self.close_search(window, cx),
         }
     }
 
@@ -415,59 +482,43 @@ impl KilatWindow {
     ) -> impl IntoElement {
         let bar = top_bar::sidebar_bar(self.workspace.as_ref(), toggle, window, cx);
         let root = self.workspace.as_ref().map(|ws| ws.root().to_path_buf());
-        let open_files = self
-            .editor_pane
-            .update(cx, |pane, cx| pane.render_open_files(root, window, cx));
+        // Tanpa folder tidak ada yang bisa dicari.
+        let search_rows = root.is_some().then(|| {
+            let find_file = search_row("find-file", IconName::Search, "Cari file", false, cx)
+                .children(shortcut(&QuickOpenFile, window, cx))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.quick_open_file(&QuickOpenFile, window, cx)
+                }));
+            let find_in_project = search_row(
+                "find-in-project",
+                IconName::TextSearch,
+                "Cari di project",
+                self.search_open,
+                cx,
+            )
+            .children(shortcut(&FindInProject, window, cx))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.find_in_project(&FindInProject, window, cx)
+            }));
+            [find_file, find_in_project]
+        });
+        let page_shown = !self.search_open;
+        let open_files = self.editor_pane.update(cx, |pane, cx| {
+            pane.render_open_files(root, page_shown, window, cx)
+        });
         // File yang dibuka bersama foldernya selesai dimuat sesudah tree tampil.
         // Selama itu tree tidak ditahan, supaya tetap mulai dari baris pertama.
         if !self.editor_pane.read(cx).is_loading() {
             self.file_tree
                 .update(cx, |tree, _| tree.start_holding_rows());
         }
-        let theme = cx.theme();
-        let tab = |id: &'static str, label: &'static str, view: SidebarView, active: bool| {
-            div()
-                .id(id)
-                .px_2()
-                .py_1()
-                .text_xs()
-                .when(active, |el| el.text_color(theme.foreground))
-                .when(!active, |el| el.text_color(theme.muted_foreground))
-                .hover(|style| style.text_color(theme.foreground))
-                .child(label)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.sidebar_view = view;
-                    cx.notify();
-                }))
-        };
-        let content = match self.sidebar_view {
-            SidebarView::Explorer => self.file_tree.clone().into_any_element(),
-            SidebarView::Search => self.project_search.clone().into_any_element(),
-        };
         v_flex()
             .size_full()
-            .bg(theme.sidebar)
+            .bg(cx.theme().sidebar)
             .child(bar)
-            .child(
-                h_flex()
-                    .px_1()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(tab(
-                        "sidebar-explorer",
-                        "EXPLORER",
-                        SidebarView::Explorer,
-                        self.sidebar_view == SidebarView::Explorer,
-                    ))
-                    .child(tab(
-                        "sidebar-search",
-                        "CARI",
-                        SidebarView::Search,
-                        self.sidebar_view == SidebarView::Search,
-                    )),
-            )
+            .children(search_rows.into_iter().flatten())
             .children(open_files.into_iter().flatten())
-            .child(div().flex_1().min_h_0().child(content))
+            .child(div().flex_1().min_h_0().child(self.file_tree.clone()))
     }
 
     fn quick_open_file(&mut self, _: &QuickOpenFile, window: &mut Window, cx: &mut Context<Self>) {
@@ -512,15 +563,7 @@ impl KilatWindow {
                 self.editor_pane
                     .update(cx, |pane, cx| pane.open(path, true, window, cx));
             }
-            QuickOpenEvent::Dismissed => {
-                let has_doc = self.editor_pane.read(cx).active_document().is_some();
-                if has_doc {
-                    self.editor_pane
-                        .update(cx, |pane, cx| pane.focus_active(window, cx));
-                } else {
-                    window.focus(&self.focus_handle, cx);
-                }
-            }
+            QuickOpenEvent::Dismissed => self.focus_page(window, cx),
         }
         cx.notify();
     }
@@ -609,9 +652,17 @@ impl KilatWindow {
         cx: &mut Context<Self>,
     ) {
         match event {
+            EditorPaneEvent::FileRequested(path) => self.requested = Some(path.clone()),
+            EditorPaneEvent::LoadFailed(path) => self.show_requested(path, window, cx),
             EditorPaneEvent::ActiveChanged(path) => {
-                if path.is_none() {
-                    window.focus(&self.focus_handle, cx);
+                if let Some(path) = path {
+                    self.show_requested(path, window, cx);
+                }
+                // Menutup file tidak meninggalkan halaman pencarian, tetapi
+                // editor berikutnya sudah mengambil fokus.
+                if self.search_open || path.is_none() {
+                    self.find_focus = None;
+                    self.focus_page(window, cx);
                 }
                 self.file_tree
                     .update(cx, |tree, cx| tree.select(path.clone(), cx));
@@ -646,11 +697,13 @@ impl KilatWindow {
     }
 
     fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_file(window, cx);
         self.editor_pane
             .update(cx, |pane, cx| pane.open_find(false, window, cx));
     }
 
     fn find_replace(&mut self, _: &FindReplace, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_file(window, cx);
         self.editor_pane
             .update(cx, |pane, cx| pane.open_find(true, window, cx));
     }
@@ -674,6 +727,79 @@ impl KilatWindow {
         self.editor_pane
             .update(cx, |pane, cx| pane.activate_relative(-1, window, cx));
     }
+}
+
+/// Apakah fokus ada di dalam elemen dengan key context `context`.
+fn focus_is_in(context: &str, window: &Window) -> bool {
+    let stack = window.context_stack();
+    stack.iter().any(|entry| entry.contains(context))
+}
+
+/// Baris pencarian di atas daftar Terbuka; `active` kalau halamannya tampil.
+fn search_row(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    active: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = theme::active(cx);
+    let colors = &theme.colors;
+    let icon = Icon::new(icon).with_size(px(15.));
+    let icon_box = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(20.))
+        .rounded(px(5.))
+        .map(|el| {
+            if active {
+                el.bg(hsla(colors.accent))
+                    .text_color(hsla(theme.on_accent()))
+            } else {
+                el.text_color(hsla(colors.muted))
+            }
+        })
+        .child(icon);
+    let hover = if active {
+        colors.background
+    } else {
+        colors.row_hover
+    };
+    h_flex()
+        .id(id)
+        .debug_selector(|| id.into())
+        .flex_none()
+        .h(px(28.))
+        .ml_2()
+        .pl(px(7.))
+        .pr_4()
+        .gap(px(7.))
+        .rounded_l_md()
+        .text_sm()
+        .when(active, |el| {
+            el.bg(hsla(colors.background))
+                .text_color(hsla(colors.strong))
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .hover(|style| style.bg(hsla(hover)))
+        // Fokus tetap di tempatnya sampai yang diklik terbuka.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .child(icon_box)
+        .child(div().flex_1().min_w_0().truncate().child(label))
+}
+
+/// Tombol untuk `action` di keymap, kalau ada.
+fn shortcut(action: &dyn Action, window: &Window, cx: &App) -> Option<Div> {
+    let keys = Kbd::binding_for_action(action, None, window)?;
+    let shortcut = div()
+        .flex_none()
+        .text_xs()
+        .font_weight(FontWeight::NORMAL)
+        .text_color(cx.theme().muted_foreground)
+        .child(keys.appearance(false));
+    Some(shortcut)
 }
 
 /// Dicetak sekali saat frame pertama selesai dirender. `script/measure.sh`
@@ -702,13 +828,21 @@ impl Render for KilatWindow {
         } else {
             (None, Some(toggle))
         };
-        let page_bar = top_bar::page_bar(
-            self.active_page(cx),
-            page_toggle,
-            cx.listener(|this, _: &ClickEvent, window, cx| this.go_to_line(&GoToLine, window, cx)),
-            window,
-            cx,
-        );
+        let (page_bar, page) = if self.search_open {
+            let bar = self
+                .project_search
+                .update(cx, |search, cx| search.render_bar(page_toggle, window, cx));
+            (bar, self.project_search.clone().into_any_element())
+        } else {
+            let go_to_line = cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.go_to_line(&GoToLine, window, cx)
+            });
+            let bar = top_bar::page_bar(self.active_page(cx), page_toggle, go_to_line, window, cx);
+            (bar, self.editor_pane.clone().into_any_element())
+        };
+        let watch_clicks = self
+            .editor_pane
+            .update(cx, |pane, cx| pane.watch_clicks(cx));
         let max_sidebar_width = window.viewport_size().width - px(MIN_PAGE_WIDTH);
         let theme = cx.theme();
 
@@ -734,6 +868,13 @@ impl Render for KilatWindow {
             .on_action(cx.listener(Self::save_all))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::previous_tab))
+            .when(self.search_open && !self.quick_open_visible, |root| {
+                root.on_action(
+                    cx.listener(|this, _: &project_search::Dismiss, window, cx| {
+                        this.close_search(window, cx)
+                    }),
+                )
+            })
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
@@ -752,10 +893,11 @@ impl Render for KilatWindow {
                             v_flex()
                                 .size_full()
                                 .child(page_bar)
-                                .child(div().flex_1().min_h_0().child(self.editor_pane.clone())),
+                                .child(div().flex_1().min_h_0().child(page)),
                         ),
                     ),
             )
+            .child(watch_clicks)
             .when_some(
                 self.quick_open.clone().filter(|_| self.quick_open_visible),
                 |root, quick_open| {
@@ -800,7 +942,7 @@ mod tests {
     use kilat_config::{Keymap, Settings};
     use kilat_editor::EditorBackend as _;
 
-    use super::{KilatWindow, MainWindowInit, Page, SidebarView};
+    use super::{KilatWindow, MainWindowInit, Page};
 
     /// Buka window seperti app sungguhan (`gpui_kit::open_window` membungkus
     /// view dengan `Root`, dibutuhkan notifikasi dan dialog).
@@ -818,6 +960,8 @@ mod tests {
             .unwrap()
         });
         let vcx = gpui_kit::VisualTestContext::from_window(window, cx).into_mut();
+        // Perpindahan fokus hanya dikabarkan ke window yang aktif.
+        vcx.update(|window, _| window.activate_window());
         (view, vcx)
     }
 
@@ -1281,71 +1425,45 @@ mod tests {
         assert!(!root.read_with(vcx, |root, _| root.quick_open_visible));
     }
 
-    /// AC T13: Cmd+Shift+F, hasil mengalir, `.gitignore` dihormati, klik hasil
-    /// membuka file di baris dan kolom yang tepat.
+    /// AC T13 dan T25: Cmd+Shift+F, hasil mengalir, `.gitignore` dihormati, lalu
+    /// klik dan Enter membuka file di baris dan kolom yang tepat.
     #[gpui_kit::test]
     fn find_in_project_opens_result_at_line_and_column(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        cx.update(|cx| crate::keymap::bind(&Keymap::default(), cx));
-        let tmp = tempfile::tempdir().unwrap();
+        let (root, vcx, tmp) = project_window(cx, &["build/out.js", "src/a.rs"]);
         fs::write(tmp.path().join(".gitignore"), "build/\n").unwrap();
-        fs::create_dir_all(tmp.path().join("build")).unwrap();
-        fs::write(tmp.path().join("build/out.js"), "needle\n").unwrap();
-        fs::create_dir_all(tmp.path().join("src")).unwrap();
         fs::write(
             tmp.path().join("src/a.rs"),
-            "fn a() {}\n\n    let x = needle();\n",
+            "fn a() {}\n\n    let x = needle();\n\tneedle();\n",
         )
         .unwrap();
-        let workspace = Workspace::open(tmp.path(), true).unwrap();
-        let target = workspace.root().join("src/a.rs");
-        let (root, vcx) = open_kilat(
-            cx,
-            MainWindowInit {
-                workspace: Some(workspace),
-                files: Vec::new(),
-                settings: Settings::default(),
-                drafts: None,
-                config_dir: None,
-                watch_files: false,
-                started: Instant::now(),
-            },
+        let cursor = |vcx: &mut VisualTestContext| {
+            root.read_with(vcx, |root, cx| {
+                let doc = root.editor_pane.read(cx).active_document().unwrap();
+                (doc.title(), doc.backend.cursor(cx))
+            })
+        };
+        let at = |line, column| ("a.rs".into(), kilat_editor::CursorPosition { line, column });
+
+        search(vcx, "needle");
+        assert!(
+            vcx.debug_bounds("2 hasil di 1 file").is_some(),
+            "build/ di-ignore"
         );
-        vcx.run_until_parked();
-        vcx.simulate_keystrokes("cmd-shift-f");
-        vcx.run_until_parked();
-        assert!(root.read_with(vcx, |root, _| root.sidebar_view
-            == super::SidebarView::Search));
-
-        vcx.simulate_input("needle");
-        vcx.executor()
-            .advance_clock(std::time::Duration::from_millis(300));
-        vcx.run_until_parked();
-        let search = root.read_with(vcx, |root, _| root.project_search.clone());
-        let found: Vec<_> = search.read_with(vcx, |search, _| {
-            search
-                .files()
-                .iter()
-                .map(|file| file.path.clone())
-                .collect()
-        });
-        assert_eq!(found, vec![target.clone()], "build/ di-ignore");
-
         // Baris 0 = judul file, baris 1 = hasil pertama.
-        search.update(vcx, |search, cx| search.open_row(1, cx));
-        vcx.run_until_parked();
-        let (path, cursor) = root.read_with(vcx, |root, cx| {
-            let doc = root.editor_pane.read(cx).active_document().unwrap();
-            (doc.path.clone(), doc.backend.cursor(cx))
-        });
-        assert_eq!(path, target);
-        assert_eq!(
-            cursor,
-            kilat_editor::CursorPosition {
-                line: 2,
-                column: 12
-            }
-        );
+        let result = row(vcx, "search-row", 1).center();
+        click(vcx, result, 1);
+        assert_eq!(cursor(vcx), at(2, 12));
+
+        // Judul file membuka hasil pertamanya.
+        let backend = backend_of(&root, vcx);
+        place(vcx, &backend, 0..0);
+        vcx.simulate_keystrokes("cmd-shift-f");
+        let heading = row(vcx, "search-row", 0).center();
+        click(vcx, heading, 1);
+        assert_eq!(cursor(vcx), at(2, 12));
+        vcx.simulate_keystrokes("cmd-shift-f down enter");
+        assert_eq!(cursor(vcx), at(3, 1));
+        assert_eq!(search_page(&root, vcx), None);
     }
 
     /// Window dengan satu file terbuka dan keymap default; kursor di `cursor`.
@@ -1360,7 +1478,7 @@ mod tests {
         tempfile::TempDir,
     ) {
         cx.update(gpui_kit::init);
-        cx.update(|cx| crate::keymap::bind(&Keymap::default(), cx));
+        cx.update(|cx| crate::bind_global_keys(&Keymap::default(), cx));
         let tmp = tempfile::tempdir().unwrap();
         let workspace = Workspace::open(tmp.path(), true).unwrap();
         let file = workspace.root().join(name);
@@ -1379,15 +1497,19 @@ mod tests {
             },
         );
         vcx.run_until_parked();
-        let backend = root.read_with(vcx, |root, cx| {
-            root.editor_pane
-                .read(cx)
-                .active_document()
-                .unwrap()
-                .backend
-                .clone()
-        });
+        let backend = backend_of(&root, vcx);
         (root, vcx, backend, tmp)
+    }
+
+    /// Editor file yang aktif.
+    fn backend_of(
+        root: &Entity<KilatWindow>,
+        vcx: &mut VisualTestContext,
+    ) -> kilat_editor::CodeEditorBackend {
+        root.read_with(vcx, |root, cx| {
+            let doc = root.editor_pane.read(cx).active_document().unwrap();
+            doc.backend.clone()
+        })
     }
 
     fn text_of(
@@ -1595,16 +1717,22 @@ mod tests {
         assert_eq!(text_of(vcx, &backend), "a\nb\ncdXef\n");
         finish_closing(vcx);
 
-        // Dari kolom Cari di project: setelah animasi tutup dialog, fokusnya
-        // tidak kembali ke kolom itu.
-        vcx.simulate_keystrokes("cmd-shift-f");
         let position = vcx.debug_bounds("Baris 3, kolom 4").unwrap();
         vcx.simulate_click(position.center(), Modifiers::none());
+        vcx.simulate_input("2");
+        vcx.simulate_keystrokes("enter");
+        finish_closing(vcx);
+        vcx.simulate_input("Y");
+        assert_eq!(text_of(vcx, &backend), "a\nYb\ncdXef\n");
+
+        // Dari halaman pencarian: setelah animasi tutup dialog, fokusnya tidak
+        // kembali ke kolom isiannya.
+        vcx.simulate_keystrokes("cmd-shift-f cmd-g");
         vcx.simulate_input("1");
         vcx.simulate_keystrokes("enter");
         finish_closing(vcx);
         vcx.simulate_input("Z");
-        assert_eq!(text_of(vcx, &backend), "Za\nb\ncdXef\n");
+        assert_eq!(text_of(vcx, &backend), "Za\nYb\ncdXef\n");
     }
 
     /// AC T23: keterangan file aktif di baris atas; posisinya mengikuti kursor.
@@ -1820,7 +1948,7 @@ mod tests {
         tempfile::TempDir,
     ) {
         cx.update(gpui_kit::init);
-        cx.update(|cx| crate::keymap::bind(&Keymap::default(), cx));
+        cx.update(|cx| crate::bind_global_keys(&Keymap::default(), cx));
         let tmp = tempfile::tempdir().unwrap();
         for name in names {
             let file = tmp.path().join(name);
@@ -1902,13 +2030,34 @@ mod tests {
         vcx.run_until_parked();
     }
 
-    /// Cari `text` di project lewat panel CARI.
+    /// Cari `text` di project lewat halaman pencarian.
     fn search(vcx: &mut VisualTestContext, text: &str) {
         vcx.simulate_keystrokes("cmd-shift-f");
         vcx.simulate_input(text);
+        settle(vcx);
+    }
+
+    /// Lewati jeda sebelum pencarian mulai, atau animasi tutup dialog.
+    fn settle(vcx: &mut VisualTestContext) {
         vcx.executor()
             .advance_clock(std::time::Duration::from_millis(300));
         vcx.run_until_parked();
+    }
+
+    /// Isi kolom pencarian, atau `None` kalau halaman file yang tampil.
+    fn search_page(root: &Entity<KilatWindow>, vcx: &mut VisualTestContext) -> Option<String> {
+        let shown = vcx.debug_bounds("search-field").is_some();
+        shown.then(|| root.read_with(vcx, |root, cx| root.project_search.read(cx).query_text(cx)))
+    }
+
+    /// Apakah ketikan masuk ke kode.
+    fn typing_in_code(vcx: &mut VisualTestContext) -> bool {
+        vcx.update(|window, _| {
+            let stack = window.context_stack();
+            stack
+                .iter()
+                .any(|entry| entry.get("mode").is_some_and(|mode| mode == "editor"))
+        })
     }
 
     /// AC T24: satu baris 28 px per file. Tombol tutup baru terlihat saat baris
@@ -2132,46 +2281,27 @@ mod tests {
         }
     }
 
-    /// AC T24: daftar berubah saat tree atau hasil pencarian tersembunyi, lewat
-    /// Cmd+B atau pindah panel. Barisnya tetap di tempatnya saat tampil lagi.
+    /// AC T24: daftar berubah saat sidebar disembunyikan. Baris tree tetap di
+    /// tempatnya saat tampil lagi.
     #[gpui_kit::test]
     fn rows_stay_put_while_their_list_is_hidden(cx: &mut TestAppContext) {
         let names: Vec<_> = (0..60).map(|ix| format!("f{ix:02}.txt")).collect();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         let (root, vcx, _tmp) = project_window(cx, &names);
-        search(vcx, "needle");
-        let show = |vcx: &mut VisualTestContext, sidebar_open: bool, view: SidebarView| {
-            root.update(vcx, |root, cx| {
-                (root.sidebar_open, root.sidebar_view) = (sidebar_open, view);
-                cx.notify();
-            });
-            vcx.run_until_parked();
-        };
-        for (kind, view, other) in [
-            ("tree-row", SidebarView::Explorer, SidebarView::Search),
-            ("search-row", SidebarView::Search, SidebarView::Explorer),
-        ] {
-            show(vcx, true, view);
-            let places = [0, 9].map(|ix| row(vcx, kind, ix));
-            for hidden in [(false, view), (true, other)] {
-                let step = format!("{kind}, sidebar tampil: {}", hidden.0);
-                // Bertambah saat terlihat, berkurang saat tersembunyi.
-                open_in_order(&root, vcx, &names[..5]);
-                assert_eq!(row(vcx, kind, 9), places[1], "{step}");
-                show(vcx, hidden.0, hidden.1);
-                vcx.simulate_keystrokes("cmd-w cmd-w cmd-w cmd-w cmd-w");
-                show(vcx, true, view);
-                assert_eq!([0, 9].map(|ix| row(vcx, kind, ix)), places, "{step}");
-                // Bertambah saat tersembunyi, berkurang saat terlihat.
-                show(vcx, hidden.0, hidden.1);
-                open_in_order(&root, vcx, &names[..5]);
-                show(vcx, true, view);
-                assert_eq!(row(vcx, kind, 9), places[1], "{step}");
-                vcx.simulate_keystrokes("cmd-w cmd-w cmd-w cmd-w cmd-w");
-                assert_eq!([0, 9].map(|ix| row(vcx, kind, ix)), places, "{step}");
-                assert!(listed(&root, vcx).is_empty());
-            }
-        }
+        let places = [0, 9].map(|ix| row(vcx, "tree-row", ix));
+        // Bertambah saat terlihat, berkurang saat tersembunyi.
+        open_in_order(&root, vcx, &names[..5]);
+        assert_eq!(row(vcx, "tree-row", 9), places[1]);
+        vcx.simulate_keystrokes("cmd-b cmd-w cmd-w cmd-w cmd-w cmd-w cmd-b");
+        assert_eq!([0, 9].map(|ix| row(vcx, "tree-row", ix)), places);
+        // Bertambah saat tersembunyi, berkurang saat terlihat.
+        vcx.simulate_keystrokes("cmd-b");
+        open_in_order(&root, vcx, &names[..5]);
+        vcx.simulate_keystrokes("cmd-b");
+        assert_eq!(row(vcx, "tree-row", 9), places[1]);
+        vcx.simulate_keystrokes("cmd-w cmd-w cmd-w cmd-w cmd-w");
+        assert_eq!([0, 9].map(|ix| row(vcx, "tree-row", ix)), places);
+        assert!(listed(&root, vcx).is_empty());
     }
 
     /// File yang dibuka bersama foldernya, dari command line atau Finder, dimuat
@@ -2213,10 +2343,9 @@ mod tests {
         check(vcx, "Finder");
     }
 
-    /// AC T24: tree dan hasil pencarian yang pendek tidak bisa digulir, jadi
-    /// barisnya bergeser saat daftar muncul. Klik kedua di titik yang sama tetap
-    /// milik file pertama, bukan baris, judul bagian, atau tombol yang kini ada
-    /// di sana.
+    /// AC T24: tree yang pendek tidak bisa digulir, jadi barisnya bergeser saat
+    /// daftar muncul. Klik kedua di titik yang sama tetap milik file pertama,
+    /// bukan baris, judul bagian, atau tombol yang kini ada di sana.
     #[gpui_kit::test]
     fn double_click_opens_the_file_that_was_clicked_first(cx: &mut TestAppContext) {
         let names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
@@ -2234,29 +2363,18 @@ mod tests {
                 vcx.run_until_parked();
             }
         }
-
-        search(vcx, "needle");
-        for ix in 0..2 * names.len() {
-            let position = row(vcx, "search-row", ix).center();
-            click(vcx, position, 1);
-            let opened = listed(&root, vcx);
-            assert_eq!(opened.len(), 1);
-            assert_ne!(row(vcx, "search-row", ix).center(), position);
-            click(vcx, position, 2);
-            assert_eq!(listed(&root, vcx), opened);
-            vcx.simulate_keystrokes("cmd-w");
-            vcx.run_until_parked();
-        }
     }
 
     /// Klik berulang di tombol tutup menutup file berikutnya yang naik ke sana,
     /// dan berhenti saat daftarnya habis: tidak mengenai tree atau tombolnya.
+    /// Sama saja di halaman file dan halaman pencarian.
     #[gpui_kit::test]
     fn repeated_clicks_on_close_stay_inside_the_open_list(cx: &mut TestAppContext) {
         let names = ["a.txt", "b.txt", "c.txt"];
         let (root, vcx, _tmp) = project_window(cx, &names);
-        for from in 0..names.len() {
+        for (from, page) in (0..names.len()).flat_map(|from| [(from, ""), (from, "cmd-shift-f")]) {
             open_in_order(&root, vcx, &names);
+            vcx.simulate_keystrokes(page);
             let row = row(vcx, "open-row", from).center();
             vcx.simulate_mouse_move(row, None, Modifiers::none());
             let close = self::row(vcx, "open-close", from).center();
@@ -2265,32 +2383,515 @@ mod tests {
                 let left = (names.len() - from).saturating_sub(click_count);
                 assert_eq!(listed(&root, vcx).len(), from + left);
                 assert!(!vcx.update(|window, cx| window.has_active_dialog(cx)));
+                assert_eq!(search_page(&root, vcx).is_some(), !page.is_empty());
             }
         }
     }
 
-    /// Hasil pencarian ada di bawah daftar yang sama: membukanya satu per satu
-    /// tidak menggeser hasil lain, dan pencarian berikutnya tetap mulai dari
-    /// hasil pertama.
+    /// AC T25: baris di atas daftar Terbuka sama dengan Cmd+P dan Cmd+Shift+F,
+    /// dan menekannya tidak memindahkan fokus dari kode.
     #[gpui_kit::test]
-    fn search_results_stay_put_while_files_open(cx: &mut TestAppContext) {
+    fn sidebar_rows_work_like_their_shortcuts(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "");
+        let list = vcx.debug_bounds("open-files").unwrap();
+        for (ix, (row, shortcut)) in [("find-file", "cmd-p"), ("find-in-project", "cmd-shift-f")]
+            .into_iter()
+            .enumerate()
+        {
+            let bounds = vcx.debug_bounds(row).unwrap();
+            assert_eq!(bounds.origin, point(px(8.), px(44. + 28. * ix as f32)));
+            assert_eq!(bounds.size, size(px(264.), px(28.)));
+            assert!(bounds.bottom() < list.top());
+            for by_mouse in [true, false] {
+                if by_mouse {
+                    click(vcx, bounds.center(), 1);
+                } else {
+                    vcx.simulate_keystrokes(shortcut);
+                }
+                let shown =
+                    root.read_with(vcx, |root, _| [root.quick_open_visible, root.search_open]);
+                assert_eq!(shown, [ix == 0, ix == 1], "{row}");
+                vcx.simulate_keystrokes("escape");
+                vcx.simulate_input("x");
+            }
+        }
+        assert_eq!(text_of(vcx, &backend), "xxxx");
+
+        // Halaman pencarian menggantikan palet Cari file, tetapi tidak
+        // sebaliknya: paletnya tampil di atas halaman itu.
+        for (keys, shown) in [
+            ("cmd-p cmd-shift-f", [false, true]),
+            ("cmd-p", [true, true]),
+            ("escape", [false, true]),
+            ("escape", [false, false]),
+        ] {
+            vcx.simulate_keystrokes(keys);
+            let now = root.read_with(vcx, |root, _| [root.quick_open_visible, root.search_open]);
+            assert_eq!(now, shown, "{keys}");
+        }
+    }
+
+    /// Tanpa folder tidak ada yang bisa dicari.
+    #[gpui_kit::test]
+    fn search_rows_need_a_folder(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_root, vcx) = open_kilat(
+            cx,
+            MainWindowInit {
+                workspace: None,
+                files: Vec::new(),
+                settings: Settings::default(),
+                drafts: None,
+                config_dir: None,
+                watch_files: false,
+                started: Instant::now(),
+            },
+        );
+        for row in ["find-file", "find-in-project"] {
+            assert!(vcx.debug_bounds(row).is_none(), "{row}");
+        }
+    }
+
+    /// AC T25: halaman pencarian tidak mengubah sidebar, juga saat sidebar
+    /// disembunyikan. Esc dan tombol tutup kembali ke file semula beserta
+    /// seleksi dan fokusnya.
+    #[gpui_kit::test]
+    fn closing_the_search_page_returns_to_the_file(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "");
+        let sidebar = |vcx: &mut VisualTestContext| {
+            [
+                "sidebar-toggle",
+                "folder-name",
+                "find-in-project",
+                "open-row-0",
+                "tree-row-0",
+            ]
+            .map(|id| vcx.debug_bounds(id))
+        };
+        for toggle_sidebar in ["", "cmd-b"] {
+            vcx.simulate_keystrokes(toggle_sidebar);
+            let before = sidebar(vcx);
+            for by_mouse in [false, true] {
+                vcx.update(|window, cx| {
+                    let language = kilat_syntax::LanguageId::PlainText;
+                    backend.set_text("satu dua\n", language, window, cx);
+                });
+                place(vcx, &backend, 5..8);
+                search(vcx, "satu");
+                assert_eq!(search_page(&root, vcx).as_deref(), Some("satu"));
+                assert!(vcx.debug_bounds("page-name").is_none());
+                assert_eq!(sidebar(vcx), before);
+                if by_mouse {
+                    let close = vcx.debug_bounds("search-close").unwrap().center();
+                    click(vcx, close, 1);
+                } else {
+                    vcx.simulate_keystrokes("escape");
+                }
+                assert_eq!(search_page(&root, vcx), None);
+                assert!(vcx.debug_bounds("page-name").is_some());
+                vcx.simulate_input("tiga");
+                assert_eq!(text_of(vcx, &backend), "satu tiga\n");
+            }
+        }
+    }
+
+    /// AC T25: Esc bekerja di mana pun fokusnya, misalnya setelah Tab
+    /// memindahkannya ke tombol di sidebar.
+    #[gpui_kit::test]
+    fn escape_closes_the_search_page_from_the_sidebar(cx: &mut TestAppContext) {
+        let (root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
+        vcx.simulate_keystrokes("cmd-shift-f shift-tab");
+        assert!(!vcx.update(|window, _| super::focus_is_in("ProjectSearch", window)));
+        vcx.simulate_keystrokes("escape");
+        assert_eq!(search_page(&root, vcx), None);
+        assert!(typing_in_code(vcx));
+        // Halaman di bawah palet tidak ikut tertutup.
+        vcx.simulate_keystrokes("cmd-shift-f cmd-p tab escape");
+        assert!(search_page(&root, vcx).is_some());
+    }
+
+    /// AC T25: kalau tadi mengetik di find bar, fokusnya kembali ke sana. File
+    /// yang dibuka dari hasil tetap mendapat fokusnya sendiri.
+    #[gpui_kit::test]
+    fn search_page_remembers_the_find_bar(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "satu dua\n");
+        vcx.simulate_keystrokes("cmd-f");
+        for by_mouse in [false, true] {
+            if by_mouse {
+                let row = vcx.debug_bounds("find-in-project").unwrap().center();
+                click(vcx, row, 1);
+            }
+            search(vcx, "dua");
+            vcx.simulate_keystrokes("escape");
+            assert!(vcx.update(|window, _| super::focus_is_in("FindBar", window)));
+            vcx.simulate_input("x");
+            assert_eq!(text_of(vcx, &backend), "satu dua\n");
+        }
+        // Tombol find bar tidak bisa menerima fokusnya lagi.
+        vcx.simulate_keystrokes("cmd-f tab cmd-shift-f escape");
+        assert!(typing_in_code(vcx));
+
+        vcx.simulate_keystrokes("cmd-shift-f enter");
+        assert_eq!(search_page(&root, vcx), None);
+        vcx.simulate_input("x");
+        assert_eq!(text_of(vcx, &backend), "satu xdua\n");
+    }
+
+    /// AC T25: fokus yang hilang bersama elemennya pindah ke halaman yang
+    /// tampil. Tanpa itu semua pintasan mati.
+    #[gpui_kit::test]
+    fn focus_moves_to_the_page_when_its_element_disappears(cx: &mut TestAppContext) {
+        let (root, vcx, _tmp) = project_window(cx, &["isi/c.txt", "a.txt", "b.txt"]);
+        open_in_order(&root, vcx, &["a.txt", "b.txt"]);
+        let folder = row(vcx, "tree-row", 0).center();
+        click(vcx, folder, 1);
+        assert!(!typing_in_code(vcx));
+        vcx.simulate_keystrokes("cmd-b");
+        assert!(typing_in_code(vcx));
+        vcx.simulate_keystrokes("cmd-b cmd-shift-f shift-tab cmd-b");
+        assert!(vcx.update(|window, _| super::focus_is_in("ProjectSearch", window)));
+
+        // Selama find bar tampil, file yang diaktifkan tidak mengambil fokus.
+        vcx.simulate_keystrokes("escape cmd-f");
+        let code = point(px(800.), px(500.));
+        click(vcx, code, 1);
+        for (keys, active) in [
+            ("cmd-alt-right", "*a.txt"),
+            ("cmd-w", "*b.txt"),
+            ("cmd-shift-t", "*a.txt"),
+        ] {
+            vcx.simulate_keystrokes(keys);
+            vcx.run_until_parked();
+            assert!(listed(&root, vcx).contains(&active.into()), "{keys}");
+            assert!(typing_in_code(vcx), "{keys}");
+        }
+    }
+
+    /// AC T25: selama halamannya tampil, ketikan selalu masuk ke kolom isian,
+    /// juga setelah file ditutup, sidebar disembunyikan, atau area lain diklik.
+    #[gpui_kit::test]
+    fn typing_stays_in_the_search_field(cx: &mut TestAppContext) {
+        let (root, vcx, _tmp) = project_window(cx, &["a.txt", "b.txt", "c.txt"]);
+        open_in_order(&root, vcx, &["a.txt", "b.txt", "c.txt"]);
+        search(vcx, "n");
+        let mut typed = String::from("n");
+        let mut check = |vcx: &mut VisualTestContext, step: &str| {
+            vcx.simulate_input("e");
+            typed.push('e');
+            assert_eq!(search_page(&root, vcx).as_ref(), Some(&typed), "{step}");
+        };
+        for keys in [
+            "cmd-w",
+            "cmd-b",
+            "cmd-b",
+            "cmd-s",
+            "cmd-p escape",
+            // Isiannya terpilih semua; `right` memindahkan kursor ke akhir.
+            "cmd-p cmd-shift-f right",
+            "cmd-w cmd-w",
+        ] {
+            vcx.simulate_keystrokes(keys);
+            vcx.run_until_parked();
+            check(vcx, keys);
+        }
+        assert!(listed(&root, vcx).is_empty());
+        for (position, area) in [
+            (point(px(1100.), px(22.)), "baris atas"),
+            (point(px(800.), px(700.)), "halaman"),
+            (point(px(100.), px(700.)), "tree"),
+        ] {
+            click(vcx, position, 1);
+            check(vcx, area);
+        }
+        for button in ["project-case", "project-regex"] {
+            let button = vcx.debug_bounds(button).unwrap().center();
+            click(vcx, button, 1);
+            check(vcx, "pilihan");
+        }
+        // "File Baru…" di menu tree dibatalkan: dialognya mengembalikan fokus ke
+        // tree.
+        let file = row(vcx, "tree-row", 1).center();
+        vcx.simulate_mouse_down(file, MouseButton::Right, Modifiers::none());
+        vcx.simulate_mouse_up(file, MouseButton::Right, Modifiers::none());
+        vcx.simulate_keystrokes("down enter");
+        assert!(vcx.update(|window, cx| window.has_active_dialog(cx)));
+        vcx.simulate_keystrokes("escape");
+        settle(vcx);
+        check(vcx, "menu tree");
+        vcx.simulate_keystrokes("escape");
+        assert_eq!(search_page(&root, vcx), None);
+    }
+
+    /// AC T25: setiap cara membuka atau berpindah file meninggalkan halaman
+    /// pencarian, dan ketikan berikutnya masuk ke file itu.
+    #[gpui_kit::test]
+    fn opening_a_file_leaves_the_search_page(cx: &mut TestAppContext) {
+        let names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+        let (root, vcx, _tmp) = project_window(cx, &names);
+        open_in_order(&root, vcx, &names[..3]);
+        for (clicked, keys, active) in [
+            (Some(("open-row", 1)), vec![], "b.txt"),
+            (Some(("open-row", 1)), vec![], "b.txt"),
+            (Some(("tree-row", 3)), vec![], "d.txt"),
+            (None, vec!["cmd-alt-right"], "c.txt"),
+            (None, vec!["cmd-alt-left"], "d.txt"),
+            (None, vec!["cmd-w", "cmd-shift-t"], "d.txt"),
+            (None, vec!["cmd-p", "c . t x t", "enter"], "c.txt"),
+        ] {
+            let step = format!("{clicked:?} {keys:?}");
+            search(vcx, "needle");
+            if let Some((kind, ix)) = clicked {
+                let position = row(vcx, kind, ix).center();
+                click(vcx, position, 1);
+            }
+            for keys in keys {
+                vcx.simulate_keystrokes(keys);
+                vcx.run_until_parked();
+            }
+            assert_eq!(search_page(&root, vcx), None, "{step}");
+            assert!(typing_in_code(vcx), "{step}");
+            let listed = listed(&root, vcx);
+            let shown = listed.iter().find(|name| name.starts_with('*')).unwrap();
+            assert!(shown.ends_with(active), "{step}: {listed:?}");
+        }
+        for keys in ["cmd-f", "cmd-alt-f"] {
+            vcx.simulate_keystrokes("cmd-shift-f");
+            vcx.simulate_keystrokes(keys);
+            assert_eq!(search_page(&root, vcx), None, "{keys}");
+            assert!(vcx.update(|window, _| super::focus_is_in("FindBar", window)));
+        }
+
+        // File yang diminta sebelum halaman ini dibuka tidak menutupnya saat
+        // selesai dimuat. File yang gagal dibuka menampilkan pesannya di
+        // halaman file.
+        let request = |vcx: &mut VisualTestContext, name: &str| {
+            root.update_in(vcx, |root, window, cx| {
+                let file = root.workspace.as_ref().unwrap().root().join(name);
+                root.editor_pane
+                    .update(cx, |pane, cx| pane.open(file, true, window, cx));
+            });
+        };
+        request(vcx, "e.txt");
+        vcx.simulate_keystrokes("cmd-shift-f");
+        assert!(listed(&root, vcx).contains(&"*e.txt".into()));
+        vcx.simulate_input("x");
+        assert_eq!(search_page(&root, vcx).as_deref(), Some("x"));
+        request(vcx, "tidak-ada.txt");
+        vcx.run_until_parked();
+        assert_eq!(search_page(&root, vcx), None);
+        assert!(typing_in_code(vcx));
+    }
+
+    /// AC T25: teks jumlah untuk setiap keadaan. Kedua pilihan langsung
+    /// mengulang pencarian.
+    #[gpui_kit::test]
+    fn search_status_describes_the_results(cx: &mut TestAppContext) {
+        let (_root, vcx, tmp) = project_window(cx, &["a.txt", "b.txt"]);
+        fs::write(tmp.path().join("a.txt"), "needle\nNeedle needle\n(\n").unwrap();
+        let shows = |vcx: &mut VisualTestContext, status: &'static str| {
+            assert!(
+                vcx.debug_bounds(status).is_some(),
+                "{status:?} tidak tampil"
+            );
+        };
+        vcx.simulate_keystrokes("cmd-shift-f");
+        shows(vcx, "");
+        vcx.simulate_input("needle");
+        shows(vcx, "Mencari…");
+        settle(vcx);
+        shows(vcx, "3 hasil di 2 file");
+        search(vcx, "tidak ada");
+        shows(vcx, "Tidak ada hasil");
+
+        let toggle = |vcx: &mut VisualTestContext, button: &'static str| {
+            let button = vcx.debug_bounds(button).unwrap().center();
+            click(vcx, button, 1);
+            settle(vcx);
+        };
+        search(vcx, "Needle");
+        toggle(vcx, "project-case");
+        shows(vcx, "1 hasil di 1 file");
+        search(vcx, "(");
+        shows(vcx, "1 hasil di 1 file");
+        toggle(vcx, "project-regex");
+        shows(vcx, "Regex tidak valid");
+        vcx.simulate_keystrokes("cmd-a backspace");
+        shows(vcx, "");
+
+        // Lebih banyak dari batas hasil.
+        fs::write(tmp.path().join("a.txt"), "x\n".repeat(10_001)).unwrap();
+        search(vcx, "x");
+        shows(vcx, "10000+ hasil di 1 file");
+    }
+
+    /// AC T25: hasil dikelompokkan per file, dan nomor serta kodenya sejajar
+    /// dengan halaman file, juga setelah ukuran hurufnya diubah.
+    #[gpui_kit::test]
+    fn results_line_up_with_the_code(cx: &mut TestAppContext) {
+        let text = "x\n".repeat(98) + "    needle\nneedle\n";
+        let (root, vcx, backend, _tmp) = editor_window(cx, "src/a.rs", &text);
+        place(vcx, &backend, 0..0);
+        for zoom in [0., 6.] {
+            root.update(vcx, |root, cx| root.set_zoom(zoom, cx));
+            vcx.run_until_parked();
+            let (code_left, line_height) = vcx.update(|_, cx| {
+                let state = backend.state().read(cx);
+                let first = state.range_to_bounds(&(0..1)).unwrap();
+                (first.left(), state.line_height().unwrap())
+            });
+            // Tata letak dibulatkan ke setengah piksel, kode di editor tidak.
+            let aligned = |left: Pixels| (left - code_left).abs() < px(0.5);
+
+            search(vcx, "needle");
+            let heading = row(vcx, "search-row", 0);
+            assert_eq!(heading.top(), px(44.));
+            assert_eq!(heading.size.height, px(40.));
+            assert!(aligned(row(vcx, "search-name", 0).left()));
+            for ix in 1..=2 {
+                let line = row(vcx, "search-row", ix);
+                assert_eq!(line.top(), heading.bottom() + line_height * (ix - 1) as f32);
+                assert_eq!(line.size, size(heading.size.width, line_height));
+                assert!(aligned(row(vcx, "search-text", ix).left()));
+            }
+            vcx.simulate_keystrokes("escape");
+        }
+    }
+
+    /// AC T25: panah melewati judul file dan memutar di kedua ujung. Hasil yang
+    /// terpilih selalu terlihat, bersama judulnya kalau ia yang pertama.
+    #[gpui_kit::test]
+    fn arrows_move_between_results(cx: &mut TestAppContext) {
         let names: Vec<_> = (0..40).map(|ix| format!("f{ix:02}.txt")).collect();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         let (root, vcx, _tmp) = project_window(cx, &names);
         search(vcx, "needle");
-        let top = row(vcx, "search-row", 0).top();
-        for ix in 10..16 {
-            let place = row(vcx, "search-row", ix);
-            click(vcx, place.center(), 1);
-            assert_eq!(row(vcx, "search-row", ix), place);
-            let opened = listed(&root, vcx);
-            click(vcx, place.center(), 2);
-            assert_eq!(listed(&root, vcx), opened);
+        let page = Bounds::from_corners(point(px(272.), px(44.)), point(px(1280.), px(800.)));
+        let selected = |vcx: &mut VisualTestContext| {
+            let ix = root.read_with(vcx, |root, cx| root.project_search.read(cx).selected());
+            let result = row(vcx, "search-row", ix);
+            assert!(page.top() <= result.top() && result.bottom() <= page.bottom());
+            ix
+        };
+        assert_eq!(selected(vcx), 1);
+        for ix in (3..80).step_by(2).chain([1]) {
+            vcx.simulate_keystrokes("down");
+            assert_eq!(selected(vcx), ix);
         }
-        assert_eq!(listed(&root, vcx).len(), 3, "dua baris hasil per file");
+        assert_eq!(row(vcx, "search-row", 0).top(), page.top());
+        for ix in (1..80).step_by(2).rev() {
+            vcx.simulate_keystrokes("up");
+            assert_eq!(selected(vcx), ix);
+            if ix < 79 {
+                assert!(
+                    row(vcx, "search-row", ix - 1).top() >= page.top(),
+                    "judul {ix}"
+                );
+            }
+        }
+    }
+
+    /// AC T25: hasil, gulirannya, dan pilihannya tetap ada saat halamannya
+    /// dibuka lagi. Klik kedua di hasil yang sama tidak mengenai kode, dan
+    /// pencarian berikutnya mulai lagi dari hasil pertama.
+    #[gpui_kit::test]
+    fn results_stay_put_while_files_open(cx: &mut TestAppContext) {
+        let names: Vec<_> = (0..40).map(|ix| format!("f{ix:02}.txt")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let (root, vcx, _tmp) = project_window(cx, &names);
+        search(vcx, "needle");
+        let first = row(vcx, "search-row", 0);
+        vcx.simulate_keystrokes("up");
+        for ix in [79, 77, 75] {
+            let place = row(vcx, "search-row", ix);
+            for click_count in [1, 2] {
+                click(vcx, place.center(), click_count);
+                assert_eq!(search_page(&root, vcx), None);
+                let position = vcx.debug_bounds("Baris 1, kolom 1");
+                assert!(position.is_some(), "klik ke-{click_count}");
+            }
+            vcx.simulate_keystrokes("cmd-shift-f");
+            assert_eq!(row(vcx, "search-row", ix), place);
+            let selected = root.read_with(vcx, |root, cx| root.project_search.read(cx).selected());
+            assert_eq!(selected, ix);
+        }
+        assert_eq!(listed(&root, vcx).len(), 3);
         search(vcx, "need");
-        // Di atasnya kini ada judul bagian dan tiga baris.
-        let top = top + px(12. + 28. + 3. * 28.);
-        assert_eq!(row(vcx, "search-row", 0).top(), top);
+        assert_eq!(row(vcx, "search-row", 0), first);
+        let selected = root.read_with(vcx, |root, cx| root.project_search.read(cx).selected());
+        assert_eq!(selected, 1);
+    }
+
+    /// AC T25: klik ganda di tombol tutup dihitung sekali. Klik keduanya tidak
+    /// mengenai baris atas file yang kini ada di sana.
+    #[gpui_kit::test]
+    fn double_click_on_close_only_closes_the_search_page(cx: &mut TestAppContext) {
+        let (root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
+        vcx.simulate_keystrokes("cmd-shift-f");
+        let close = vcx.debug_bounds("search-close").unwrap().center();
+        click(vcx, close, 1);
+        drag(vcx, close, 6., 2);
+        assert_eq!(search_page(&root, vcx), None);
+    }
+
+    /// AC T25: di window sempit jumlahnya turun ke bawah kolom isian, dan semua
+    /// tombol tetap di dalam window. Tombol window tidak pernah tertutup.
+    #[gpui_kit::test]
+    fn search_bar_fits_the_window(cx: &mut TestAppContext) {
+        let (_root, vcx, _tmp) = project_window(cx, &["a.txt"]);
+        search(vcx, "needle");
+        let status = "1 hasil di 1 file";
+        let left = |vcx: &mut VisualTestContext, id| vcx.debug_bounds(id).unwrap().left();
+        for (keys, width, field_left, bar_height) in [
+            ("", 1280., 272. + 53., 44.),
+            ("", 640., 272. + 53., 68.),
+            ("cmd-b", 1280., 90. + 28. + 29., 44.),
+            ("", 640., 90. + 28. + 29., 68.),
+        ] {
+            vcx.simulate_keystrokes(keys);
+            vcx.simulate_resize(size(px(width), px(400.)));
+            let field = vcx.debug_bounds("search-field").unwrap();
+            let close = vcx.debug_bounds("search-close").unwrap();
+            assert_eq!(field.origin, point(px(field_left), px(6.)));
+            assert_eq!(close.right(), px(width - 12.));
+            assert!(field.right() < close.left() && field.size.width <= px(520.));
+            let top = row(vcx, "search-row", 0).top();
+            assert!(
+                (top - px(bar_height)).abs() < px(2.),
+                "lebar {width}: {top}"
+            );
+            let below = vcx.debug_bounds(status).unwrap().top() > field.bottom();
+            assert_eq!(below, bar_height > 44.);
+        }
+
+        // Di layar penuh tempat tombol window tidak disisakan.
+        vcx.update(|window, _| window.toggle_fullscreen());
+        vcx.simulate_resize(size(px(1920.), px(1080.)));
+        assert_eq!(left(vcx, "sidebar-toggle"), px(8.));
+        assert_eq!(left(vcx, "search-field"), px(8. + 28. + 29.));
+        vcx.simulate_keystrokes("cmd-b");
+        assert_eq!(left(vcx, "search-field"), px(272. + 53.));
+    }
+
+    /// AC T25: menggeser mouse di kolom isian memilih teksnya. Hanya area kosong
+    /// di baris atas yang memindahkan window.
+    #[gpui_kit::test]
+    fn pressing_the_search_field_does_not_move_the_window(cx: &mut TestAppContext) {
+        let (_root, vcx, _tmp) = project_window(cx, &["a.txt"]);
+        search(vcx, "needle");
+        for id in ["search-field", "project-case", "project-regex"] {
+            let position = vcx.debug_bounds(id).unwrap().center();
+            for click_count in [1, 2] {
+                drag(vcx, position, 6., click_count);
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    #[should_panic(expected = "not implemented")]
+    fn dragging_the_search_bar_moves_the_window(cx: &mut TestAppContext) {
+        let (_root, vcx, _tmp) = project_window(cx, &["a.txt"]);
+        vcx.simulate_keystrokes("cmd-shift-f");
+        let close = vcx.debug_bounds("search-close").unwrap();
+        drag(vcx, close.center() - point(px(60.), px(0.)), 6., 1);
     }
 }

@@ -9,12 +9,9 @@ use std::{
 };
 
 use gpui_kit::{Keystroke, px, size};
-use kilat_config::{Keymap, Settings};
+use kilat_config::Settings;
 
-use crate::{
-    keymap,
-    ui_shots::{open_file, open_project, resize, start_app},
-};
+use crate::ui_shots::{open_file, open_project, resize, start_app};
 
 const LIMIT: Duration = Duration::from_millis(16);
 
@@ -26,7 +23,6 @@ fn typing_frame_time() {
     let project = repo.join("tests/fixtures/sample-project");
     let settings = Settings::default();
     let (mut cx, _) = start_app(&settings);
-    cx.update(|cx| keymap::bind(&Keymap::default(), cx));
     let (window, view) = open_project(&project, settings, &mut cx);
     open_file(project.join("core/src/big.rs"), window, &view, &mut cx);
     resize(window, size(px(1920.), px(1080.)), &mut cx);
