@@ -108,11 +108,14 @@ fn draw_main_window(project: &Path, window_size: Size<Pixels>, out: &Path) {
         image.dimensions(),
         (device_size.width.0 as u32, device_size.height.0 as u32)
     );
-    // Latar dan sidebar membuktikan window tergambar; warna kata kunci
-    // membuktikan teks dan highlight-nya ikut.
+    // Latar dan sidebar membuktikan window tergambar; warna lain membuktikan
+    // tulisan redup, nomor baris, dan highlight memakai warna tema.
     for color in [
         theme.colors.background,
         theme.colors.sidebar,
+        theme.colors.muted,
+        theme.colors.gutter,
+        theme.colors.gutter_active,
         theme.color(Scope::Keyword),
     ] {
         let expected = [color.r, color.g, color.b, 255];

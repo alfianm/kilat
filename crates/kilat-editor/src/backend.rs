@@ -3,6 +3,8 @@
 
 use std::{cell::Cell, ops::Range, rc::Rc};
 
+use gpui_kit::base::input::{DiagnosticColors, InputEditorStyle};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
     Editor, EditorState, InputEvent, Position, TabSize, TextDecoration, TextDecorationCollection,
 };
@@ -117,6 +119,35 @@ pub trait EditorBackend: 'static {
     fn apply_edit(&self, edit: &crate::ops::TextEdit, window: &mut Window, cx: &mut App) {
         self.replace_range(edit.range.clone(), &edit.text, window, cx);
         self.select_range(edit.selection.clone(), window, cx);
+    }
+}
+
+/// Gaya bawaan `Editor`, kecuali warna nomor baris. gpui-component selalu
+/// memakai `muted_foreground` dan `foreground` tema untuk nomor baris dan
+/// mengabaikan `editor.line_number`. Di editor Kilat kedua field ini tidak
+/// dipakai untuk hal lain: warna dasar kode berasal dari gaya teks elemen.
+fn editor_style(cx: &App) -> InputEditorStyle {
+    let theme = cx.theme();
+    let style = &theme.highlight_theme.style;
+    InputEditorStyle {
+        foreground: style.editor_active_line_number.unwrap_or(theme.foreground),
+        muted_foreground: style.editor_line_number.unwrap_or(theme.muted_foreground),
+        background: style.editor_background.unwrap_or(theme.background),
+        border: theme.border,
+        selection: theme.selection,
+        caret: theme.caret,
+        diagnostics: DiagnosticColors {
+            error: style.status.error(cx),
+            warning: style.status.warning(cx),
+            info: style.status.info(cx),
+            hint: style.status.hint(cx),
+        },
+        highlight_styles: theme.highlight_theme.clone(),
+        editor_invisible: style.editor_invisible,
+        editor_active_line: style.editor_active_line,
+        editor_gutter_background: style.editor_gutter_background,
+        // Folding dimatikan di `CodeEditorBackend::new`.
+        fold_icon_renderer: None,
     }
 }
 
@@ -238,14 +269,28 @@ impl EditorBackend for CodeEditorBackend {
     }
 
     fn element(&self, font_family: SharedString, font_size: Pixels, cx: &App) -> AnyElement {
-        Editor::new(&self.state)
+        let editor = Editor::new(&self.state)
             .readonly(self.is_read_only(cx))
             .bordered(false)
             .appearance(false)
             .p_0()
             .h(relative(1.))
             .font_family(font_family)
-            .text_size(font_size)
+            .text_size(font_size);
+        // `Editor` memasang gayanya sendiri setiap render. `prepaint` anak
+        // pertama ini berjalan sesudah itu dan sebelum editor digambar.
+        let state = self.state.clone();
+        let restyle = canvas(
+            move |_, _, cx| {
+                let style = editor_style(cx);
+                state.update(cx, |state, _| state.set_editor_style(style));
+            },
+            |_, _, _, _| {},
+        );
+        div()
+            .size_full()
+            .child(restyle.absolute())
+            .child(editor)
             .into_any_element()
     }
 

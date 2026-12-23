@@ -265,6 +265,16 @@ pub fn import_vscode(source: &str, fallback_name: &str) -> Result<Theme, ThemeEr
         .filter_map(|n| color(colors, &[&format!("editorBracketHighlight.foreground{n}")]))
         .collect();
     let error = pick(&["errorForeground", "editorError.foreground"], foreground);
+    let selection = pick(&["editor.selectionBackground"], foreground);
+    let line_highlight = pick(&["editor.lineHighlightBackground"], background);
+    let border = pick(
+        &["editorGroup.border", "panel.border", "sideBar.border"],
+        background,
+    );
+    let muted = pick(
+        &["descriptionForeground", "editorLineNumber.foreground"],
+        foreground,
+    );
 
     Ok(Theme {
         name: json
@@ -276,24 +286,26 @@ pub fn import_vscode(source: &str, fallback_name: &str) -> Result<Theme, ThemeEr
         colors: UiColors {
             background,
             foreground,
-            selection: pick(&["editor.selectionBackground"], foreground),
+            selection,
             cursor: pick(&["editorCursor.foreground"], foreground),
-            line_highlight: pick(&["editor.lineHighlightBackground"], background),
-            gutter: pick(&["editorLineNumber.foreground"], foreground),
+            line_highlight,
+            gutter: pick(&["editorLineNumber.foreground"], muted),
             gutter_active: pick(
                 &["editorLineNumber.activeForeground", "editor.foreground"],
                 foreground,
             ),
             sidebar: pick(&["sideBar.background", "editor.background"], background),
-            border: pick(
-                &["editorGroup.border", "panel.border", "sideBar.border"],
-                background,
-            ),
-            muted: pick(
-                &["descriptionForeground", "editorLineNumber.foreground"],
-                foreground,
-            ),
+            border,
+            muted,
             accent: pick(&["focusBorder", "textLink.foreground"], foreground),
+            strong: foreground,
+            row_active: selection,
+            row_hover: line_highlight,
+            raised: selection,
+            field_border: muted,
+            match_background: selection,
+            match_text: foreground,
+            guide: border,
             error,
             warning: pick(
                 &["editorWarning.foreground", "list.warningForeground"],

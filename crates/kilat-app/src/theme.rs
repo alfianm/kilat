@@ -55,12 +55,20 @@ fn fallback_theme() -> KilatThemeData {
             selection: rgb(0x3E4451),
             cursor: rgb(0x528BFF),
             line_highlight: rgb(0x2C313C),
-            gutter: rgb(0x4B5263),
-            gutter_active: rgb(0xABB2BF),
-            sidebar: rgb(0x21252B),
+            gutter: rgb(0x8C94A3),
+            gutter_active: rgb(0xE6EAF2),
+            sidebar: rgb(0x1B1E24),
             border: rgb(0x181A1F),
-            muted: rgb(0x7F848E),
-            accent: rgb(0x61AFEF),
+            muted: rgb(0x9AA1AE),
+            accent: rgb(0xD6E4FF),
+            strong: rgb(0xE6EAF2),
+            row_active: rgb(0x23272F),
+            row_hover: rgb(0x262A32),
+            raised: rgb(0x3A404D),
+            field_border: rgb(0x747C91),
+            match_background: rgb(0x434A59),
+            match_text: rgb(0xF0F2F5),
+            guide: rgb(0x343A45),
             error: rgb(0xE06C75),
             warning: rgb(0xE5C07B),
         },
@@ -216,9 +224,10 @@ fn highlight_theme(theme: &KilatThemeData) -> Option<HighlightTheme> {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{TestAppContext, component::Theme};
     use kilat_config::Settings;
 
-    use super::{highlight_theme, load};
+    use super::{apply, highlight_theme, hsla, load};
 
     #[test]
     fn kilat_dark_converts_to_highlight_theme() {
@@ -233,6 +242,27 @@ mod tests {
         // Capture bertitik jatuh ke prefiks: keyword.function → keyword.
         assert!(highlight.style.syntax.style("keyword.function").is_some());
         assert!(highlight.style.editor_background.is_some());
+    }
+
+    /// AC T21: warna kolom kiri, tulisan redup, dan nomor baris diteruskan ke
+    /// komponen. Yang benar-benar tergambar diperiksa oleh `ui_shots`.
+    #[gpui_kit::test]
+    fn apply_colors_the_sidebar_muted_text_and_line_numbers(cx: &mut TestAppContext) {
+        let theme = load(&Settings::default(), None);
+        let c = &theme.colors;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply(&theme, cx);
+            let ui = Theme::global(cx);
+            assert_eq!(ui.sidebar, hsla(c.sidebar));
+            assert_eq!(ui.muted_foreground, hsla(c.muted));
+            let editor = &ui.highlight_theme.style;
+            assert_eq!(editor.editor_line_number, Some(hsla(c.gutter)));
+            assert_eq!(
+                editor.editor_active_line_number,
+                Some(hsla(c.gutter_active))
+            );
+        });
     }
 
     #[test]

@@ -115,6 +115,22 @@ pub struct UiColors {
     pub border: Rgba,
     pub muted: Rgba,
     pub accent: Rgba,
+    /// Nama file aktif dan judul.
+    pub strong: Rgba,
+    /// Latar baris aktif di sidebar.
+    pub row_active: Rgba,
+    /// Latar baris di bawah pointer.
+    pub row_hover: Rgba,
+    /// Latar baris terpilih di palet dan latar pemberitahuan.
+    pub raised: Rgba,
+    /// Garis tepi kolom isian.
+    pub field_border: Rgba,
+    /// Latar hasil pencarian yang tidak aktif; namanya `match` di file tema.
+    pub match_background: Rgba,
+    /// Tulisan di atas `match_background`.
+    pub match_text: Rgba,
+    /// Garis indentasi di tree.
+    pub guide: Rgba,
     pub error: Rgba,
     pub warning: Rgba,
 }
@@ -208,6 +224,15 @@ struct ColorsFile {
     border: Option<String>,
     muted: Option<String>,
     accent: Option<String>,
+    strong: Option<String>,
+    row_active: Option<String>,
+    row_hover: Option<String>,
+    raised: Option<String>,
+    field_border: Option<String>,
+    #[serde(rename = "match")]
+    match_background: Option<String>,
+    match_text: Option<String>,
+    guide: Option<String>,
     error: Option<String>,
     warning: Option<String>,
 }
@@ -245,22 +270,34 @@ impl ThemeFile {
         let c = &self.colors;
         let background = color("colors.background", &c.background)?;
         let foreground = color("colors.foreground", &c.foreground)?;
+        let selection = color("colors.selection", &c.selection)?;
+        let line_highlight = optional(
+            "colors.line_highlight",
+            c.line_highlight.as_ref(),
+            background,
+        )?;
+        let border = optional("colors.border", c.border.as_ref(), background)?;
+        let muted = optional("colors.muted", c.muted.as_ref(), foreground)?;
         let colors = UiColors {
             background,
             foreground,
-            selection: color("colors.selection", &c.selection)?,
+            selection,
             cursor: color("colors.cursor", &c.cursor)?,
-            line_highlight: optional(
-                "colors.line_highlight",
-                c.line_highlight.as_ref(),
-                background,
-            )?,
-            gutter: optional("colors.gutter", c.gutter.as_ref(), foreground)?,
+            line_highlight,
+            gutter: optional("colors.gutter", c.gutter.as_ref(), muted)?,
             gutter_active: optional("colors.gutter_active", c.gutter_active.as_ref(), foreground)?,
             sidebar: optional("colors.sidebar", c.sidebar.as_ref(), background)?,
-            border: optional("colors.border", c.border.as_ref(), background)?,
-            muted: optional("colors.muted", c.muted.as_ref(), foreground)?,
+            border,
+            muted,
             accent: optional("colors.accent", c.accent.as_ref(), foreground)?,
+            strong: optional("colors.strong", c.strong.as_ref(), foreground)?,
+            row_active: optional("colors.row_active", c.row_active.as_ref(), selection)?,
+            row_hover: optional("colors.row_hover", c.row_hover.as_ref(), line_highlight)?,
+            raised: optional("colors.raised", c.raised.as_ref(), selection)?,
+            field_border: optional("colors.field_border", c.field_border.as_ref(), muted)?,
+            match_background: optional("colors.match", c.match_background.as_ref(), selection)?,
+            match_text: optional("colors.match_text", c.match_text.as_ref(), foreground)?,
+            guide: optional("colors.guide", c.guide.as_ref(), border)?,
             error: optional("colors.error", c.error.as_ref(), foreground)?,
             warning: optional("colors.warning", c.warning.as_ref(), foreground)?,
         };
@@ -317,6 +354,131 @@ mod tests {
         assert_eq!(theme.bracket_color(0).to_string(), "#FFD700");
         assert_eq!(theme.bracket_color(4).to_string(), "#DA70D6");
         assert_eq!(theme.colors.background.to_string(), "#282C34");
+    }
+
+    /// AC T21: warna yang disepakati di `docs/PLAN.md`, bagian "Arah baru".
+    #[test]
+    fn kilat_dark_has_the_agreed_ui_colors() {
+        let c = Theme::builtin(DEFAULT_THEME).unwrap().colors;
+        for (name, color, expected) in [
+            ("sidebar", c.sidebar, "#1B1E24"),
+            ("muted", c.muted, "#9AA1AE"),
+            ("gutter", c.gutter, "#8C94A3"),
+            ("gutter_active", c.gutter_active, "#E6EAF2"),
+            ("accent", c.accent, "#D6E4FF"),
+            ("strong", c.strong, "#E6EAF2"),
+            ("row_active", c.row_active, "#23272F"),
+            ("row_hover", c.row_hover, "#262A32"),
+            ("raised", c.raised, "#3A404D"),
+            ("field_border", c.field_border, "#747C91"),
+            ("match", c.match_background, "#434A59"),
+            ("match_text", c.match_text, "#F0F2F5"),
+            ("guide", c.guide, "#343A45"),
+        ] {
+            assert_eq!(color.to_string(), expected, "{name}");
+        }
+    }
+
+    /// Rasio kontras WCAG antara dua warna tanpa alpha.
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let luminance = |color: Rgba| {
+            let channel = |value: u8| {
+                let value = f32::from(value) / 255.0;
+                if value <= 0.04045 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// AC T21: tulisan antarmuka minimal 4,5:1; garis kolom isian dan tanda
+    /// bahasa minimal 3:1.
+    #[test]
+    fn kilat_dark_ui_has_enough_contrast() {
+        let theme = Theme::builtin(DEFAULT_THEME).unwrap();
+        let c = &theme.colors;
+        let mut pairs = vec![
+            // `muted` hanya 4,0:1 di atas `raised`, jadi tidak dipakai di sana.
+            ("foreground di raised", c.foreground, c.raised, 4.5),
+            ("strong di raised", c.strong, c.raised, 4.5),
+            ("gutter", c.gutter, c.background, 4.5),
+            ("gutter_active", c.gutter_active, c.line_highlight, 4.5),
+            ("match_text", c.match_text, c.match_background, 4.5),
+            ("tulisan di accent", c.sidebar, c.accent, 4.5),
+            ("error", c.error, c.sidebar, 4.5),
+        ];
+        for surface in [c.background, c.sidebar, c.row_active, c.row_hover] {
+            pairs.extend([
+                ("foreground", c.foreground, surface, 4.5),
+                ("strong", c.strong, surface, 4.5),
+                ("muted", c.muted, surface, 4.5),
+                ("field_border", c.field_border, surface, 3.0),
+            ]);
+            pairs.extend(
+                [
+                    Scope::Keyword,
+                    Scope::Tag,
+                    Scope::Constant,
+                    Scope::Type,
+                    Scope::Operator,
+                    Scope::Function,
+                    Scope::String,
+                ]
+                .map(|mark| (mark.name(), theme.color(mark), surface, 3.0)),
+            );
+        }
+        for (name, color, surface, minimum) in pairs {
+            let ratio = contrast(color, surface);
+            assert!(
+                ratio >= minimum,
+                "{name}: {color} di atas {surface} hanya {ratio:.2}:1"
+            );
+        }
+    }
+
+    /// AC T21: tema yang belum mengenal warna baru tetap terbaca, dan warna
+    /// barunya diambil dari warna lain di tema itu.
+    #[test]
+    fn new_ui_colors_fall_back_within_the_theme() {
+        let old_toml = r##"
+            name = "tema-lama"
+            [colors]
+            background = "#000001"
+            foreground = "#000002"
+            selection = "#000003"
+            cursor = "#000004"
+            line_highlight = "#000005"
+            border = "#000006"
+            muted = "#000007"
+        "##;
+        let one_dark_pro = include_str!("../../../tests/fixtures/themes/one-dark-pro.json");
+        let github_dark = include_str!("../../../tests/fixtures/themes/github-dark.json");
+        let old = Theme::parse(old_toml).unwrap();
+        assert_eq!(old.colors.gutter, old.colors.muted);
+        for theme in [
+            old,
+            import_vscode(one_dark_pro, "x").unwrap(),
+            import_vscode(github_dark, "x").unwrap(),
+        ] {
+            let c = &theme.colors;
+            for (name, color, fallback) in [
+                ("strong", c.strong, c.foreground),
+                ("row_active", c.row_active, c.selection),
+                ("row_hover", c.row_hover, c.line_highlight),
+                ("raised", c.raised, c.selection),
+                ("field_border", c.field_border, c.muted),
+                ("match", c.match_background, c.selection),
+                ("match_text", c.match_text, c.foreground),
+                ("guide", c.guide, c.border),
+            ] {
+                assert_eq!(color, fallback, "{name} di tema {}", theme.name);
+            }
+        }
     }
 
     #[test]

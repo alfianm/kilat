@@ -60,7 +60,7 @@ Arah dipilih user pada 2026-12-23 dari [kanvas Mockup UI Kilat](https://claude.a
 - **Susunan:** kolom kiri berisi nama folder, Cari file, Cari di project, Terbuka, dan File. Isi title bar, tab bar, dan status bar pindah ke baris atas 44 px: tombol window dan nama folder di kiri; nama file, folder, posisi kursor, dan bahasa di kanan.
 - **Tanda menyala:** file aktif ditandai kotak kecil berwarna aksen di belakang tanda bahasanya, di daftar Terbuka, baris atas, dan palet. Baris aktif di daftar Terbuka sewarna halaman kode.
 - **Warna Kilat Dark yang berubah:** `sidebar` #1B1E24, `muted` #9AA1AE, `gutter` #8C94A3, `gutter_active` #E6EAF2, `accent` #D6E4FF.
-- **Warna baru:** `strong` #E6EAF2 (nama file aktif, judul), `row_active` #23272F, `row_hover` #262A32, `raised` #3A404D (baris terpilih di palet, pemberitahuan), `field_border` #747C91, `match` #434A59, `match_text` #F0F2F5, `guide` #343A45. Tulisan di atas aksen memakai `sidebar`.
+- **Warna baru:** `strong` #E6EAF2 (nama file aktif, judul), `row_active` #23272F, `row_hover` #262A32, `raised` #3A404D (baris terpilih di palet, pemberitahuan), `field_border` #747C91, `match` #434A59, `match_text` #F0F2F5, `guide` #343A45. Tulisan di atas aksen memakai `sidebar`. `muted` tidak dipakai di atas `raised` (hanya 4,0:1); folder di baris terpilih palet memakai `foreground`, seperti di mockup.
 - **Ukuran:** baris 28 px dengan teks 14 px; kode 14 px dengan tinggi baris 21 px (bawaan editor); judul bagian 28 px dengan teks 12 px; sidebar awal 272 px dan tetap bisa digeser; tanda 20 px di baris, 22 px di baris atas; kolom nomor baris 44 px + jarak 20 px; palet 640 px atau lebar window dikurangi 24 px, 56 px dari atas, baris 32 px.
 - **Tanda bahasa** (warna mengikuti scope sintaks tema): PHP `$` keyword, Blade `@` tag, Rust `&` constant, Python `>>` type, Go `:=` operator, TypeScript `TS` function, TSX `<>` function, Vue `V` string, JSON `{}` type, Markdown `#` foreground, Dockerfile `≡` function, lainnya `*` muted. Usulan, belum ada di mockup: JavaScript `JS` type, HTML `</` tag, CSS `::` function, YAML `:` operator, TOML `[]` constant, SQL `%` keyword, Shell `>_` string.
 - **Perilaku baru yang ikut dari mockup:** "Terakhir dibuka" dan `:baris` di Cmd+P; panah, Enter, dan warna sintaks di hasil pencarian project; tombol File baru dan Folder baru di sidebar; tombol "Buka lagi file yang ditutup"; tombol "Simpan" di pemberitahuan draft.
@@ -191,12 +191,17 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 14m, review 9m42s; total 24m (terukur 1426s) — aktif ~1447s, jeda 0s, tidak diketahui 0s
-- [ ] **T21. Warna Arah baru di tema** (S)
+- [x] **T21. Warna Arah baru di tema** (S)
   - AC1: tema `kilat-dark` memuat semua warna di acuan; kolom kiri, tulisan redup, dan nomor baris di aplikasi memakainya
   - AC2: tema TOML tanpa warna baru dan tema VS Code (fixture One Dark Pro, GitHub Dark) tetap terbaca; warna baru jatuh ke `foreground`, `line_highlight`, `selection`, `muted`, atau `border` tema itu (test)
   - AC3: test kontras Kilat Dark: tulisan antarmuka ≥ 4,5:1; garis kolom isian dan tanda bahasa ≥ 3:1
   - Verifikasi: dasar
   - Depends on: -
+  <details><summary>2 verifikasi lulus · review lulus · 6 file</summary><pre>
+  - Bukti: {"head":"32bb343d8be59c22b8397e4bd3dcff69ba98e545","checks":{"script/verify.sh":{"outcome":"pass","result":"Kompilasi segar di kondisi akhir: fmt, clippy, 156 test, dan build release lulus dalam satu putaran","at":"2026-12-23T00:26:51Z"},"cargo test -p kilat-app -- --ignored ui_shots":{"outcome":"pass","result":"Diulang karena putaran sebelumnya memakai binary basi; tiga gambar ditulis baru ke folder kosong dan sama persis dengan gambar reviewer","at":"2026-12-23T00:26:51Z"}},"review":{"tree":"3fae55559d1590f9916bc18491f81b5c0a952bc5","verdict":"pass","note":"Reviewer terpisah: AC1-AC3 lulus, tanpa blocker, 156 test hijau di worktree bersih. Diminta mencatat nomor baris tema VS Code dan alasan dua file tambahan","files":["crates/kilat-app/src/theme.rs","crates/kilat-app/src/ui_shots.rs","crates/kilat-editor/src/backend.rs","crates/kilat-theme/src/lib.rs","crates/kilat-theme/src/vscode.rs","crates/kilat-theme/themes/kilat-dark.toml"],"at":"2026-12-23T00:26:52Z"}}
+  </pre></details>
+
+  - Durasi: dev 13m, review 13m; total 25m (terukur 1529s) — aktif ~781s, jeda 0s, tidak diketahui 1141s
 - [ ] **T22. Tree dengan tanda bahasa dan garis indentasi** (M)
   - AC1: 18 bahasa dan "lainnya" punya tanda 1–2 karakter dengan warna dari scope tema (test untuk semua bahasa terdaftar)
   - AC2: baris 28 px dengan teks 14 px, ikon folder buka/tutup tanpa chevron, garis indentasi per tingkat, file aktif `row_active`; entri di-ignore tetap 50% dan symlink keluar root tetap bisa dibedakan
@@ -261,7 +266,7 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   - Verifikasi: dasar + perf
   - Depends on: T24, T26, T27, T28, T29, T30
 - [ ] **U-1. Upgrade `gpui-kit` + `gpui-pre` ke versi terbaru (ulangi tiap 4–6 minggu sebagai U-2, U-3, ...)**
-  - Terjadwal (bukan bagian v1): per 2026-10-27 Kilat sudah memakai versi terbaru (`gpui-kit` 0.8.1 / `gpui-pre` 0.3.10). Jalankan `script/verify.sh` + `script/perf-tests.sh` setelah upgrade
+  - Terjadwal (bukan bagian v1): per 2026-10-27 Kilat sudah memakai versi terbaru (`gpui-kit` 0.8.1 / `gpui-pre` 0.3.10). Jalankan `script/verify.sh` + `script/perf-tests.sh` + gambar uji `ui_shots` setelah upgrade (warna nomor baris dari T21 bergantung pada urutan render library dan hanya dijaga `ui_shots`)
   - AC: semua test hijau; benchmark tidak regresi > 20%; breaking change dicatat di log keputusan
   - Depends on: T5
 
@@ -270,6 +275,7 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
 Gagal tanpa perubahan kode terkait, lalu lulus saat dijalankan ulang sendirian. Kalau gagal lagi, ulangi sekali lalu laporkan.
 
 - 2026-12-23 `highlight_10k_lines_under_100ms` dan `brackets_10k_lines_under_100ms`: melewati batas 100 ms saat mesin sibuk (100–138 ms; highlight sendirian 76–87 ms). Jangan menjalankan perintah lain bersamaan dengan `script/verify.sh`. Area: `kilat-syntax`.
+- 2026-12-23 `external_change_is_reported_quickly`: 2,75 detik dari batas 200 ms saat review T21; sendirian lulus dengan 65 ms. Area: `kilat-workspace`.
 
 ## Kandidat task
 
@@ -280,6 +286,9 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-23 (dari T20, Reviewer): Reviewer T20: urutan tab saat membuka beberapa file sekaligus (argumen CLI, Finder, Cmd+O) mengikuti urutan selesai dimuat, bukan urutan yang diminta. Relevan untuk daftar Terbuka di T24
 - 2026-12-23 (dari T20, Reviewer): Batas 100 ms di `kilat-syntax/tests/perf.rs` ikut diperiksa di `script/verify.sh`, jadi gagal saat mesin sibuk. Usul: periksa batasnya hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
 - 2026-12-23 (dari T20, Reviewer): Dependency `tracing` di `kilat-syntax` tidak dipakai; Cargo memberi peringatan
+- 2026-12-23 (dari T21, Reviewer): Importer tema VS Code: tanpa `editor.selectionBackground`, `selection` jatuh ke warna tulisan, jadi tulisan di baris aktif tidak terlihat. Perlu pengganti yang berbeda sebelum T22
+- 2026-12-23 (dari T21, Reviewer): Temuan Developer: ukuran kolom nomor baris 44 px + jarak 20 px di acuan belum punya task, dan gpui-component menghitung lebarnya sendiri (lebar digit + 6 px). Putuskan sebelum T25, karena AC3 T25 menyejajarkan nomornya
+- 2026-12-23 (dari T21, Reviewer): Test `external_change_is_reported_quickly` (kilat-workspace) gagal saat mesin sibuk; perbaiki bersama batas waktu di `kilat-syntax/tests/perf.rs`
 
 ## Log keputusan
 
@@ -345,6 +354,10 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-10-27 (T19): DMG dibuat dengan `hdiutil` langsung, bukan format `dmg` cargo-packager, karena cargo-packager mengunduh script `create-dmg` dari GitHub saat build dan mengatur jendela lewat AppleScript Finder (butuh izin Automation). Tanpa background/posisi ikon kustom. App tetap ad-hoc signed tanpa notarisasi (butuh Apple Developer ID), jadi Gatekeeper memblokir pembukaan pertama di Mac lain.
 - 2026-12-23 (T20): T20 cukup memakai `gpui-pre-apple`. Platform macOS dari `current_platform` hanya bisa dibuat di main thread, sedangkan test di dalam crate berjalan di thread lain; `AppleTextSystem` dan `MetalHeadlessRenderer` bisa dibuat di sana
 - 2026-12-23 (T20): Temuan T20 untuk T23: lebar sidebar dibagi proporsional, jadi ikut melebar saat window diperbesar (240 px di 1280, 360 px di 1920). `resizable_panel()` punya opsi `.fixed()` untuk menahannya di 272 px
+- 2026-12-23 (T21): Dua file di luar story: `kilat-editor/src/backend.rs`, karena gpui-component 0.8.1 mengabaikan `editor.line_number` sehingga gayanya dipasang ulang di `prepaint`; `ui_shots.rs`, karena hanya gambar uji yang menangkapnya
+- 2026-12-23 (T21): Nomor baris kini mengikuti tema: tanpa `gutter` tetap `muted`; tema VS Code memakai `editorLineNumber.foreground`, jadi lebih redup (GitHub Dark 1,7:1, One Dark Pro 1,8:1), sama seperti di VS Code
+- 2026-12-23 (T21): Untuk T23, T24, T28: di tema VS Code, `sidebar` di atas `accent` hanya 1,6:1 (One Dark Pro) dan 2,5:1 (GitHub Dark). Pilih `sidebar` atau `foreground` yang lebih kontras untuk tanda menyala
+- 2026-12-23 (T21): Untuk T25, T27: `error` di atas `background` hanya 4,38:1 (di `sidebar` 5,22:1). Sampai T28, folder di baris terpilih Cmd+P masih 3,76:1 (sebelum T21 2,60:1)
 
 ## Perubahan
 
