@@ -77,6 +77,11 @@ fn ui_shots() {
         let window_size = size(px(width.into()), px(height.into()));
         draw_search(&project, query, window_size, &out);
     }
+    for (width, height) in [SIZES[1], SIZES[0]] {
+        let out = dir.join(format!("pemberitahuan-{width}x{height}.png"));
+        let window_size = size(px(width.into()), px(height.into()));
+        draw_notices(&project, window_size, &out);
+    }
     for ((width, height), query, name) in [
         (SIZES[1], "", "palet-terakhir"),
         (SIZES[1], "order", "palet-cari"),
@@ -406,6 +411,57 @@ fn draw_find(
                 "{pixel:?} di hasil {ix}"
             );
         }
+    }
+}
+
+/// Pemberitahuan di bawah kode; di window kecil juga pesan gagal buka.
+fn draw_notices(project: &Path, window_size: Size<Pixels>, out: &Path) {
+    let settings = Settings::default();
+    let (mut cx, theme) = start_app(&settings);
+    let (window, view) = open_project(project, settings, &mut cx);
+    resize(window, window_size, &mut cx);
+    let small = window_size.width < px(1000.);
+    let error = small.then(|| "tidak bisa membuka gambar.png: bukan teks UTF-8".to_string());
+    cx.update(|cx| {
+        let pane = view.read(cx).editor_pane.clone();
+        pane.update(cx, |pane, cx| pane.show_notices(error, cx));
+    });
+    cx.run_until_parked();
+    let image = cx.capture_screenshot(window).unwrap();
+    image.save(out).unwrap();
+    let shown = |color: Rgba| {
+        let color = [color.r, color.g, color.b, 255];
+        image.pixels().any(|pixel| pixel.0 == color)
+    };
+    for color in [theme.colors.raised, theme.colors.warning] {
+        assert!(shown(color), "{color} tidak ada di {}", out.display());
+    }
+    let is = |x, y, color: Rgba| image.get_pixel(x, y).0 == [color.r, color.g, color.b, 255];
+    // Tombolnya tidak keluar dari pemberitahuan, yang berjarak 20 px dari tepi.
+    let bottom = image.height() - 2 * 100..image.height();
+    for (x, y) in bottom.flat_map(|y| (image.width() - 38..image.width()).map(move |x| (x, y))) {
+        assert!(
+            is(x, y, theme.colors.background),
+            "({x}, {y}) di {}",
+            out.display()
+        );
+    }
+    // Di window lebar setiap pemberitahuan cukup satu baris setinggi 44 px.
+    if !small {
+        let page = 2 * 273..image.width();
+        let last = image.height() - 2 * 38;
+        let left = page.clone().find(|x| is(*x, last, theme.colors.raised));
+        let left = left.unwrap();
+        // 50 px dari tepi kiri halaman, yang bergaris pembatas 1 px.
+        let margin = left - 2 * 272;
+        assert!(
+            (100..=102).contains(&margin),
+            "{margin} di {}",
+            out.display()
+        );
+        let rows = (0..image.height()).filter(|y| is(left + 2 * 8, *y, theme.colors.raised));
+        let rows = rows.count();
+        assert!((170..=176).contains(&rows), "{rows} di {}", out.display());
     }
 }
 

@@ -288,11 +288,16 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 11m, review 2m, perbaikan 6m, re-review 3m; total 22m (terukur 1320s) — aktif ~1454s, jeda 0s, tidak diketahui 0s
-- [ ] **T29. Pemberitahuan di bawah kode** (S)
+- [x] **T29. Pemberitahuan di bawah kode** (S)
   - AC1: pesan gagal buka, berubah atau dihapus di disk, draft dipulihkan, dan file besar tampil di bawah kode, tidak menutupinya, dan paling tinggi separuh halaman
   - AC2: "Muat ulang dari disk" dan "Pertahankan perubahan" bekerja seperti tombol sekarang (test T11 lulus); pemberitahuan draft punya tombol "Simpan"
   - Verifikasi: dasar
   - Depends on: T21
+  <details><summary>3 verifikasi lulus · review lulus · 6 file</summary><pre>
+  - Bukti: {"head":"ecb0becd756282ec625e476e37697f1819206a90","checks":{"script/verify.sh":{"outcome":"pass","result":"fmt, clippy, 243 test workspace, dan build release lulus di tree f5c70f71","at":"2026-12-24T03:45:26Z"},"cargo test -p kilat-app ui_shots -- --ignored":{"outcome":"pass","result":"gambar pemberitahuan 1280x800 dan 640x400 dibuat dan diperiksa","at":"2026-12-24T03:45:26Z"},"uji rusak":{"outcome":"pass","result":"12 kerusakan sengaja, semua tertangkap test","at":"2026-12-24T03:45:27Z"}},"review":{"tree":"f5c70f71710b89f94657549fd057ca2747acd750","verdict":"pass","note":"review awal dan 2 re-review independen: 0 blocker, tanpa temuan tersisa","files":["crates/kilat-app/src/assets.rs","crates/kilat-app/src/editor_pane.rs","crates/kilat-app/src/editor_pane/notices.rs","crates/kilat-app/src/editor_pane/open_files.rs","crates/kilat-app/src/root.rs","crates/kilat-app/src/ui_shots.rs"],"at":"2026-12-24T03:45:27Z"}}
+  </pre></details>
+
+  - Durasi: dev 9m, review 7m, perbaikan 10m, re-review 7m; total 33m (terukur 1980s) — aktif ~1101s, jeda 0s, tidak diketahui 1395s
 - [ ] **T30. Halaman kosong** (S)
   - AC1: tanpa folder: petir Kilat menyala, "Buka folder untuk mulai", contoh `open -a Kilat <folder>`, dan tombol "Buka folder atau file…" yang sama dengan Cmd+O; sidebar tidak tampil
   - AC2: ada folder tanpa file terbuka: "Belum ada file yang terbuka", petunjuk Cmd+P, dan "Buka lagi file yang ditutup" hanya kalau ada yang bisa dibuka lagi
@@ -322,8 +327,7 @@ Gagal tanpa perubahan kode terkait, lalu lulus saat dijalankan ulang sendirian. 
 
 Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 
-- 2026-12-23 (dari perencanaan T20 dan T20, Reviewer): Yang tidak dipakai: `editor.line_height` di `settings.toml` dibaca dan divalidasi tetapi tidak berpengaruh, dan dependency `tracing` di `kilat-syntax` (Cargo memberi peringatan)
-- 2026-12-23 (dari perencanaan T20): dokumen ini melewati 300 baris; padatkan Log keputusan T1–T19.
+- 2026-12-23 (dari perencanaan T20 dan T20, Reviewer): Perawatan: `editor.line_height` di `settings.toml` dibaca tetapi tidak berpengaruh, dependency `tracing` di `kilat-syntax` tidak dipakai, dan Log keputusan T1–T19 perlu dipadatkan (dokumen ini lewat 300 baris)
 - 2026-12-23 (dari T20, Reviewer): Reviewer T20: urutan tab saat membuka beberapa file sekaligus (argumen CLI, Finder, Cmd+O) mengikuti urutan selesai dimuat, bukan urutan yang diminta. Relevan untuk daftar Terbuka di T24
 - 2026-12-23 (dari T20 dan T21, Reviewer): Batas waktu di `kilat-syntax/tests/perf.rs` dan `external_change_is_reported_quickly` gagal saat mesin sibuk. Usul: periksa hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
 - 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: `guide` jatuh ke `border` (One Dark Pro 1,13:1), dan tema terang tanpa `editor.foreground` mendapat #D4D4D4. Usul: `tree.indentGuidesStroke`, bawaan menurut `type`, `tokenColors` tanpa scope
@@ -337,6 +341,7 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-24 (dari T26, Reviewer): Prioritas tinggi, bug lama editor: sekitar sepertiga kurung kehilangan warna kedalamannya (AC T9), karena `combine_highlights` memilih sembarang antara warna token dan kurung. Usul: gabungkan di `KilatHighlighter`, seperti `overlay`
 - 2026-12-24 (dari T26, Reviewer): Kinerja: `kilat_syntax::brackets` kuadratik di file yang gagal diurai (JS 2 MB: 21 detik) dan menahan warna hasil lain; usul `HashSet`. Baris penuh token lambat di editor (SQL 70 ms per layar), karena GPUI membuat font per warna
 - 2026-12-24 (dari T27, Reviewer): Mengubah query lalu segera menekan Enter di kolom ganti bisa mengganti hasil query lama, karena pencarian barunya belum selesai. Perilaku lama, paling mungkin di file besar; belum diuji. Usul: tunggu pencarian selesai
+- 2026-12-24 (dari T29, Reviewer): Pemberitahuan, perilaku lama: gagal memuat ulang dari disk hanya masuk log, status file besar tidak dihitung ulang saat dimuat ulang, dan pesan gagal buka tetap tampil di file lain. Usul: tampilkan gagalnya, hapus pesan di `activate`
 
 ## Log keputusan
 
@@ -446,6 +451,11 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-24 (T28): Kalau file aktif berganti selama palet terbuka, palet dipertahankan dan fokusnya dikembalikan, supaya file yang selesai dimuat tidak merebut ketikan. Cmd+F dan Cmd+N menutup palet
 - 2026-12-24 (T28): Tab memindahkan pilihan, bukan fokus. Enter menunggu pencarian selesai, sedangkan klik membuka baris yang terlihat. Klik kedua dari klik ganda ditahan lewat Clicked::Palette di open_files.rs
 - 2026-12-24 (T28): Batasan: cuplikan baris tujuan memakai isi file saat : pertama diketik, jadi tidak ikut berubah kalau file dimuat ulang dari disk selama palet terbuka
+- 2026-12-24 (T29): Pemberitahuan punya tempat sendiri di bawah kode, jadi area kode yang menyusut. Jarak kiri 50 px, sejajar nama file di baris atas, dan menyusut sampai 20 px di halaman sempit, seperti markup akhir mockup
+- 2026-12-24 (T29): Klik di pemberitahuan tidak mengambil fokus dari kode, untuk semua tombol mouse (`on_any_mouse_down`). Elemen baru lain di halaman file perlu hal yang sama, karena `kilat-root` mengambil fokus
+- 2026-12-24 (T29): "Muat ulang dari disk" kini juga menghapus pesan "dipulihkan dari draft"; dulu pesannya tetap tampil padahal draftnya sudah dibuang
+- 2026-12-24 (T29): Latar tombol pemberitahuan dicampur dari `strong`, bukan `field_border`: di tema impor `field_border` bisa sama dengan warna teks, sehingga label tombolnya pudar
+- 2026-12-24 (T29): `Clicked::Palette` (T28) berganti nama menjadi `Clicked::Closed`, karena tombol pemberitahuan juga memakainya untuk menahan klik kedua dari klik ganda
 
 ## Perubahan
 

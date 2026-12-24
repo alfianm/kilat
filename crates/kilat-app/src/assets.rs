@@ -7,7 +7,17 @@ use gpui_kit::{
     assets::{Assets, icon_assets},
 };
 
-icon_assets!(ExtraIcons, [FilePlus, FolderPlus, TextSearch]);
+icon_assets!(
+    ExtraIcons,
+    [
+        CircleAlert,
+        FilePlus,
+        FolderPlus,
+        RotateCcw,
+        TextSearch,
+        TriangleAlert
+    ]
+);
 
 pub struct AppAssets;
 
@@ -43,6 +53,9 @@ mod tests {
             IconName::TextSearch,
             IconName::ArrowUp,
             IconName::ArrowDown,
+            IconName::CircleAlert,
+            IconName::RotateCcw,
+            IconName::TriangleAlert,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "{path}");

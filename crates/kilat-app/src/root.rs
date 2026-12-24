@@ -584,7 +584,7 @@ impl KilatWindow {
                 let path = path.clone();
                 self.editor_pane.update(cx, |pane, cx| {
                     pane.open(path, true, window, cx);
-                    pane.palette_clicked();
+                    pane.closed_by_click();
                 });
             }
             QuickOpenEvent::GoTo(position) => {
@@ -592,14 +592,14 @@ impl KilatWindow {
                 self.editor_pane.update(cx, |pane, cx| {
                     pane.go_to(*position, window, cx);
                     pane.focus_active(window, cx);
-                    pane.palette_clicked();
+                    pane.closed_by_click();
                 });
             }
             QuickOpenEvent::Dismissed => self.focus_page(window, cx),
             QuickOpenEvent::ClickedOutside => {
                 self.focus_page(window, cx);
                 self.editor_pane
-                    .update(cx, |pane, _| pane.palette_clicked());
+                    .update(cx, |pane, _| pane.closed_by_click());
             }
         }
     }
@@ -2086,6 +2086,60 @@ mod tests {
         drag(vcx, outside, 0., 2);
         let cursor = vcx.update(|_, cx| backend.cursor(cx));
         assert_eq!((cursor.line, cursor.column), (1, 0));
+    }
+
+    /// Klik kedua dari klik ganda di pemberitahuan tidak mengenai tombol atau
+    /// kode yang bergeser ke sana.
+    #[gpui_kit::test]
+    fn second_click_on_a_notice_does_nothing(cx: &mut TestAppContext) {
+        let text = "satu dua tiga\n".repeat(80);
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", &text);
+        for button in ["disk-keep", "disk-reload", "draft-save"] {
+            root.update(vcx, |root, cx| {
+                root.editor_pane
+                    .update(cx, |pane, cx| pane.show_notices(None, cx));
+            });
+            vcx.run_until_parked();
+            let before = vcx.update(|_, cx| backend.cursor(cx));
+            let place = vcx.debug_bounds(button).unwrap().center();
+            drag(vcx, place, 0., 1);
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds("notice-disk").is_none(), "{button}");
+            assert!(
+                vcx.debug_bounds("code").unwrap().contains(&place),
+                "{button}"
+            );
+            drag(vcx, place, 0., 2);
+            vcx.run_until_parked();
+            let after = vcx.update(|_, cx| (backend.cursor(cx), backend.selection(cx)));
+            let after = (after.0.line, after.0.column, after.1.is_empty());
+            assert_eq!(after, (before.line, before.column, true), "{button}");
+        }
+    }
+
+    /// Klik di tulisan pemberitahuan atau di sekitarnya tidak mengambil ketikan
+    /// dari kode.
+    #[gpui_kit::test]
+    fn clicking_a_notice_keeps_typing_in_the_code(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "satu\n");
+        root.update(vcx, |root, cx| {
+            root.editor_pane
+                .update(cx, |pane, cx| pane.show_notices(None, cx));
+        });
+        vcx.run_until_parked();
+        let notice = vcx.debug_bounds("notice-draft").unwrap();
+        let text = notice.origin + point(px(40.), px(22.));
+        let around = notice.bottom_left() + point(px(-6.), px(6.));
+        for (place, button, expected) in [
+            (text, MouseButton::Left, "xsatu\n"),
+            (around, MouseButton::Left, "xxsatu\n"),
+            (text, MouseButton::Right, "xxxsatu\n"),
+        ] {
+            vcx.simulate_mouse_down(place, button, Modifiers::none());
+            vcx.simulate_mouse_up(place, button, Modifiers::none());
+            vcx.simulate_input("x");
+            assert_eq!(text_of(vcx, &backend), expected, "{button:?}");
+        }
     }
 
     /// AC T23: keterangan file aktif di baris atas; posisinya mengikuti kursor.

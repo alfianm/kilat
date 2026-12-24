@@ -1,5 +1,6 @@
 //! Area editor: dokumen yang terbuka dan editor untuk dokumen aktif.
 
+mod notices;
 mod open_files;
 
 use std::{
@@ -8,8 +9,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::Button, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{ActiveTheme as _, v_flex};
 use gpui_kit::*;
 use kilat_config::DraftStore;
 use kilat_editor::{
@@ -49,7 +49,7 @@ pub struct Document {
     /// Isi dipulihkan dari draft sesi sebelumnya.
     pub restored_draft: bool,
     /// File di disk berubah (atau dihapus) saat buffer dirty: tampilkan
-    /// banner Muat ulang / Pertahankan.
+    /// pemberitahuan Muat ulang / Pertahankan.
     pub disk_conflict: Option<DiskChange>,
     /// Sedang ditulis oleh Kilat; event watcher untuk file ini diabaikan.
     saving: bool,
@@ -128,7 +128,7 @@ pub struct EditorPane {
     find_bar: Option<Entity<FindBar>>,
     find_visible: bool,
     _find_subscription: Option<Subscription>,
-    /// Pesan error terakhir (file tidak bisa dibuka), tampil di atas editor.
+    /// Pesan error terakhir (file tidak bisa dibuka), tampil di bawah kode.
     error: Option<SharedString>,
     scroll_bench: Option<ScrollBench>,
     /// Posisi gulir daftar Terbuka di sidebar.
@@ -663,7 +663,7 @@ impl EditorPane {
     }
 
     /// File di disk berubah (dari watcher). Buffer bersih dimuat ulang;
-    /// buffer dirty mendapat banner konflik.
+    /// buffer dirty mendapat pemberitahuan.
     pub fn on_disk_change(
         &mut self,
         paths: &[PathBuf],
@@ -695,7 +695,7 @@ impl EditorPane {
         }
     }
 
-    /// Jawaban banner konflik: `reload = true` membuang perubahan lokal.
+    /// Jawaban pemberitahuan perubahan di disk: `reload = true` membuang perubahan lokal.
     pub fn resolve_disk_conflict(
         &mut self,
         reload: bool,
@@ -750,6 +750,7 @@ impl EditorPane {
                         );
                         doc.disk_mtime = file.disk_mtime;
                         doc.dirty = false;
+                        doc.restored_draft = false;
                         doc.disk_conflict = None;
                         doc.version += 1;
                         doc.draft_task = None;
@@ -1231,11 +1232,8 @@ impl EditorPane {
 }
 
 impl Render for EditorPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let conflict = self
-            .active_document()
-            .and_then(|doc| doc.disk_conflict)
-            .map(|change| conflict_banner(change, cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let notices = self.render_notices(window, cx);
         let pane = Self::with_actions(v_flex().id("editor-pane"), cx);
         let theme = cx.theme();
         let font_family = theme.mono_font_family.clone();
@@ -1244,28 +1242,9 @@ impl Render for EditorPane {
 
         pane.size_full()
             .bg(theme.background)
-            .when_some(self.error.clone(), |pane, error| {
-                pane.child(banner(error, theme.danger, theme.danger_foreground))
-            })
-            .children(conflict)
-            .when(doc.is_some_and(|doc| doc.restored_draft), |pane| {
-                pane.child(banner(
-                    "Perubahan yang belum disimpan dipulihkan dari draft. Cmd+S untuk menyimpan."
-                        .into(),
-                    theme.info,
-                    theme.info_foreground,
-                ))
-            })
-            .when(doc.is_some_and(|doc| doc.large), |pane| {
-                pane.child(banner(
-                    "File lebih besar dari batas highlighting: dibuka read-only tanpa warna."
-                        .into(),
-                    theme.warning,
-                    theme.warning_foreground,
-                ))
-            })
             .child(match doc {
                 Some(doc) => div()
+                    .debug_selector(|| "code".into())
                     .flex_1()
                     .min_h_0()
                     .child(doc.backend.element(font_family, font_size, cx))
@@ -1279,6 +1258,7 @@ impl Render for EditorPane {
                     .child("Pilih file di sidebar")
                     .into_any_element(),
             })
+            .children(notices)
     }
 }
 
@@ -1307,61 +1287,6 @@ pub fn bracket_decorations(brackets: &Brackets, theme: &kilat_theme::Theme) -> V
         });
     }
     decorations
-}
-
-fn conflict_banner(change: DiskChange, cx: &Context<EditorPane>) -> Stateful<Div> {
-    let theme = cx.theme();
-    let (text, can_reload): (SharedString, bool) = match change {
-        DiskChange::Modified => (
-            "File berubah di disk, sedangkan ada perubahan yang belum disimpan.".into(),
-            true,
-        ),
-        DiskChange::Deleted => (
-            "File dihapus atau dipindah di disk. Cmd+S akan membuatnya kembali.".into(),
-            false,
-        ),
-    };
-    h_flex()
-        .id("disk-conflict")
-        .w_full()
-        .px_3()
-        .py_1()
-        .gap_2()
-        .text_sm()
-        .bg(theme.warning)
-        .text_color(theme.warning_foreground)
-        .child(div().flex_1().child(text))
-        .when(can_reload, |bar| {
-            bar.child(
-                Button::new("disk-reload")
-                    .xsmall()
-                    .label("Muat ulang")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.resolve_disk_conflict(true, window, cx)
-                    })),
-            )
-        })
-        .child(
-            Button::new("disk-keep")
-                .xsmall()
-                .label("Pertahankan")
-                .on_click(
-                    cx.listener(|this, _, window, cx| {
-                        this.resolve_disk_conflict(false, window, cx)
-                    }),
-                ),
-        )
-}
-
-fn banner(text: SharedString, bg: Hsla, fg: Hsla) -> impl IntoElement {
-    h_flex()
-        .w_full()
-        .px_3()
-        .py_1()
-        .text_sm()
-        .bg(bg)
-        .text_color(fg)
-        .child(text)
 }
 
 /// Path dokumen untuk ditampilkan (relatif ke `root` kalau bisa).
@@ -1665,8 +1590,8 @@ mod tests {
         assert_eq!(depth(0), depth(3), "3 warna bergilir");
     }
 
-    /// AC T11: buffer bersih dimuat ulang; buffer dirty mendapat banner
-    /// dengan pilihan muat ulang / pertahankan.
+    /// AC T11: buffer bersih dimuat ulang; buffer dirty mendapat
+    /// pemberitahuan dengan pilihan muat ulang / pertahankan.
     #[gpui_kit::test]
     fn disk_changes_reload_or_conflict(cx: &mut TestAppContext) {
         use super::DiskChange;
@@ -1708,7 +1633,7 @@ mod tests {
         assert_eq!(text(vcx), "dua\n");
         assert_eq!(doc_state(vcx), (false, None));
 
-        // Dirty → banner, isi lokal tidak disentuh.
+        // Dirty → pemberitahuan, isi lokal tidak disentuh.
         vcx.simulate_input("lokal ");
         vcx.run_until_parked();
         write("tiga\n");
@@ -1741,9 +1666,141 @@ mod tests {
         // Kursor dipertahankan (di-clamp ke akhir baris) setelah reload.
         assert_eq!(fs::read_to_string(&file).unwrap(), "empatx\n");
 
-        // Dihapus → banner.
+        // Dihapus → pemberitahuan.
         fs::remove_file(&file).unwrap();
         changed(vcx);
         assert_eq!(doc_state(vcx).1, Some(DiskChange::Deleted));
+        assert!(vcx.debug_bounds("notice-disk").is_some());
+        assert!(vcx.debug_bounds("disk-reload").is_none());
+    }
+
+    /// AC T29: pemberitahuan ada di bawah kode, tidak menutupinya, dan paling
+    /// tinggi separuh halaman walaupun pesannya panjang.
+    #[gpui_kit::test]
+    fn notices_stay_below_the_code(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.txt");
+        fs::write(&file, "satu\n".repeat(200)).unwrap();
+        let (pane, vcx) = cx.add_window_view(|_, _| EditorPane::new(test_config(None)));
+        pane.update_in(vcx, |pane, window, cx| pane.open(file, true, window, cx));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("notices").is_none());
+        for (width, height, error) in [
+            (1280., 800., None),
+            (368., 356., None),
+            (368., 356., Some("pesan panjang ".repeat(60))),
+        ] {
+            vcx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height)));
+            let long = error.is_some();
+            pane.update(vcx, |pane, cx| pane.show_notices(error, cx));
+            vcx.run_until_parked();
+            let code = vcx.debug_bounds("code").unwrap();
+            let notices = vcx.debug_bounds("notices").unwrap();
+            assert_eq!(code.bottom(), notices.top());
+            assert_eq!(notices.bottom(), gpui_kit::px(height));
+            assert!(
+                notices.size.height <= gpui_kit::px(height / 2.),
+                "{notices:?}"
+            );
+            assert_eq!(vcx.debug_bounds("notice-error").is_some(), long);
+            for id in ["notice-disk", "notice-draft"] {
+                let notice = vcx.debug_bounds(id).unwrap();
+                assert!(notice.left() >= notices.left() && notice.right() <= notices.right());
+                // Di window kecil dengan huruf uji yang lebar, sisanya digulir.
+                if width > 1000. {
+                    assert!(notice.bottom() <= notices.bottom(), "{id} {notice:?}");
+                }
+            }
+            // Yang terakhir selalu terjangkau.
+            vcx.simulate_event(gpui_kit::ScrollEvent {
+                position: notices.center(),
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    gpui_kit::px(0.),
+                    gpui_kit::px(-5000.),
+                )),
+                ..Default::default()
+            });
+            vcx.run_until_parked();
+            let last = vcx.debug_bounds("notice-draft").unwrap();
+            assert_eq!(last.bottom(), notices.bottom() - gpui_kit::px(16.));
+        }
+        // Jarak kiri 50 px, dan menyusut sampai 20 px di halaman sempit.
+        for (width, left) in [(560., 20.), (595., 35.), (610., 50.), (800., 50.)] {
+            vcx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.)));
+            vcx.run_until_parked();
+            let notice = vcx.debug_bounds("notice-disk").unwrap();
+            for (edge, expected) in [(notice.left(), left), (notice.right(), width - 20.)] {
+                let off = (edge - gpui_kit::px(expected)).abs();
+                assert!(off < gpui_kit::px(0.5), "{width} {notice:?}");
+            }
+        }
+    }
+
+    /// AC T29: file yang gagal dibuka dan file besar diberitahukan, juga saat
+    /// belum ada file yang terbuka.
+    #[gpui_kit::test]
+    fn failed_and_large_files_are_announced(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("besar.txt");
+        fs::write(&file, "lebih dari tiga byte").unwrap();
+        let mut config = test_config(None);
+        config.max_highlight_bytes = 3;
+        let (pane, vcx) = cx.add_window_view(|_, _| EditorPane::new(config));
+        let missing = tmp.path().join("tidak-ada.txt");
+        for (path, shown, hidden) in [
+            (missing, "notice-error", "notice-large"),
+            (file, "notice-large", "notice-error"),
+        ] {
+            pane.update_in(vcx, |pane, window, cx| pane.open(path, true, window, cx));
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds(shown).is_some(), "{shown}");
+            assert!(vcx.debug_bounds(hidden).is_none(), "{hidden}");
+        }
+    }
+
+    /// AC T29: tombol di pemberitahuan bekerja, dan draft yang dibuang oleh
+    /// Muat ulang tidak lagi disebut dipulihkan.
+    #[gpui_kit::test]
+    fn notice_buttons_save_reload_and_keep(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.txt");
+        let drafts = kilat_config::DraftStore::new(tmp.path().join("drafts"));
+        for (button, saved, shown) in [
+            ("draft-save", "draft", "draft"),
+            ("disk-reload", "luar", "luar"),
+            ("disk-keep", "luar", "draft"),
+        ] {
+            fs::write(&file, "asli").unwrap();
+            drafts.save(&file, "draft").unwrap();
+            let (pane, vcx) =
+                cx.add_window_view(|_, _| EditorPane::new(test_config(Some(drafts.clone()))));
+            let path = file.clone();
+            pane.update_in(vcx, |pane, window, cx| pane.open(path, true, window, cx));
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds("notice-draft").is_some());
+            if button != "draft-save" {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                fs::write(&file, "luar").unwrap();
+                let paths = [file.clone()];
+                pane.update_in(vcx, |pane, window, cx| {
+                    pane.on_disk_change(&paths, window, cx)
+                });
+                vcx.run_until_parked();
+            }
+            let button_bounds = vcx.debug_bounds(button).unwrap();
+            vcx.simulate_click(button_bounds.center(), gpui_kit::Modifiers::none());
+            vcx.run_until_parked();
+            assert_eq!(fs::read_to_string(&file).unwrap(), saved, "{button}");
+            pane.read_with(vcx, |pane, cx| {
+                let doc = pane.active_document().unwrap();
+                assert_eq!(doc.backend.text(cx), shown, "{button}");
+                assert_eq!(doc.disk_conflict, None, "{button}");
+                assert_eq!(doc.restored_draft, button == "disk-keep", "{button}");
+            });
+            assert!(vcx.debug_bounds("notice-disk").is_none(), "{button}");
+        }
     }
 }
