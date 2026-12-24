@@ -10,12 +10,8 @@ use std::{
 use anyhow::Result;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, Theme, TitleBar, WindowExt as _,
-    button::Button,
-    h_flex, h_resizable,
-    input::{Input, InputState},
-    kbd::Kbd,
-    resizable_panel, v_flex,
+    ActiveTheme as _, Icon, Sizable as _, Theme, TitleBar, button::Button, h_flex, h_resizable,
+    kbd::Kbd, resizable_panel, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -30,7 +26,7 @@ use crate::{
     editor_pane::{EditorPane, EditorPaneEvent, PaneConfig},
     file_tree::{FileTreeEvent, FileTreeView},
     project_search::{self, ProjectSearch, ProjectSearchEvent},
-    quick_open::{QuickOpen, QuickOpenEvent},
+    quick_open::{self, QuickOpen, QuickOpenEvent},
     theme::{self, hsla},
     top_bar::{self, Page},
 };
@@ -38,6 +34,9 @@ use crate::{
 const SIDEBAR_WIDTH: f32 = 272.;
 /// Sisa minimum untuk kode: sidebar yang lebar mengalah saat window sempit.
 const MIN_PAGE_WIDTH: f32 = 360.;
+/// Riwayat file untuk palet Cari file. Lebih dari yang ditampilkan, karena yang
+/// sudah dihapus dari disk dilewati.
+const MAX_REMEMBERED: usize = 4 * quick_open::MAX_RECENT;
 const SETTINGS_POLL: Duration = Duration::from_secs(1);
 const MIN_FONT_SIZE: f32 = 8.;
 const MAX_FONT_SIZE: f32 = 40.;
@@ -109,6 +108,8 @@ pub struct KilatWindow {
     index_task: Option<Task<()>>,
     quick_open: Option<Entity<QuickOpen>>,
     quick_open_visible: bool,
+    /// File yang pernah aktif di window ini, yang terbaru di akhir.
+    recent: Vec<PathBuf>,
     _quick_open_subscription: Option<Subscription>,
     respect_gitignore: bool,
     config_dir: Option<ConfigDir>,
@@ -241,6 +242,7 @@ impl KilatWindow {
             index_task: None,
             quick_open: None,
             quick_open_visible: false,
+            recent: Vec::new(),
             _quick_open_subscription: None,
             respect_gitignore: init.settings.files.respect_gitignore,
             config_dir: init.config_dir.clone(),
@@ -322,7 +324,9 @@ impl KilatWindow {
             let index = Arc::new(index);
             let _ = this.update(cx, |this, cx| {
                 this.file_index = Some(index.clone());
-                if let Some(quick_open) = &this.quick_open {
+                if let Some(quick_open) = &this.quick_open
+                    && this.quick_open_visible
+                {
                     quick_open.update(cx, |quick_open, cx| quick_open.set_index(index, cx));
                 }
             });
@@ -330,32 +334,9 @@ impl KilatWindow {
     }
 
     fn go_to_line(&mut self, _: &GoToLine, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.show_file(window, cx) {
-            return;
+        if self.show_file(window, cx) {
+            self.show_quick_open(":", window, cx);
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("baris atau baris:kolom"));
-        let line_input = input.clone();
-        let pane = self.editor_pane.downgrade();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
-            let input = input.clone();
-            let pane = pane.clone();
-            dialog
-                .title("Ke baris")
-                .child(Input::new(&input))
-                .show_cancel(true)
-                .on_ok(move |_, window, cx| {
-                    let position = parse_line_column(&input.read(cx).value());
-                    // Ditutup di sini, bukan lewat `true` yang mengembalikan
-                    // fokus 250 ms kemudian: ketikan berikutnya untuk editor.
-                    window.close_dialog(cx);
-                    if let Some(position) = position {
-                        let _ = pane.update(cx, |pane, cx| pane.go_to(position, window, cx));
-                    }
-                    false
-                })
-        });
-        // Sesudah dialog dibuka: dialog mengambil fokus.
-        line_input.update(cx, |input, cx| input.focus(window, cx));
     }
 
     fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
@@ -396,7 +377,7 @@ impl KilatWindow {
         }
         self.search_open = true;
         self.requested = None;
-        self.quick_open_visible = false;
+        self.hide_quick_open(cx);
         self.project_search
             .update(cx, |search, cx| search.focus_and_select(window, cx));
         cx.notify();
@@ -535,6 +516,16 @@ impl KilatWindow {
         if self.index_stale {
             self.rebuild_index(root, cx);
         }
+        self.show_quick_open("", window, cx);
+    }
+
+    /// Tampilkan palet Cari file yang kolomnya berisi `query`.
+    fn show_quick_open(
+        &mut self,
+        query: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let quick_open = match &self.quick_open {
             Some(quick_open) => quick_open.clone(),
             None => {
@@ -545,14 +536,38 @@ impl KilatWindow {
                 quick_open
             }
         };
+        let context = self.quick_open_context(cx);
         let index = self.file_index.clone();
         quick_open.update(cx, |quick_open, cx| {
-            if let Some(index) = index {
-                quick_open.set_index(index, cx);
-            }
-            quick_open.show(window, cx);
+            quick_open.show(query, context, index, window, cx);
         });
         self.quick_open_visible = true;
+        cx.notify();
+    }
+
+    fn quick_open_context(&self, cx: &App) -> quick_open::Context {
+        let workspace = self.workspace.as_ref();
+        let active = self.editor_pane.read(cx).active_document();
+        let is_active = |path: &PathBuf| active.is_some_and(|doc| doc.path == *path);
+        let recent = self.recent.iter().rev();
+        let recent = recent
+            .filter(|path| !is_active(path) && path.is_file())
+            .take(quick_open::MAX_RECENT);
+        quick_open::Context {
+            folder: workspace.map(|ws| (ws.root().to_path_buf(), ws.name())),
+            recent: recent
+                .map(|path| workspace.map_or(path.as_path(), |ws| ws.relative(path)))
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
+            document: active.map(|doc| doc.backend.clone()),
+        }
+    }
+
+    fn hide_quick_open(&mut self, cx: &mut Context<Self>) {
+        self.quick_open_visible = false;
+        if let Some(quick_open) = &self.quick_open {
+            quick_open.update(cx, |quick_open, _| quick_open.hide());
+        }
         cx.notify();
     }
 
@@ -563,16 +578,30 @@ impl KilatWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.quick_open_visible = false;
+        self.hide_quick_open(cx);
         match event {
             QuickOpenEvent::Open(path) => {
                 let path = path.clone();
-                self.editor_pane
-                    .update(cx, |pane, cx| pane.open(path, true, window, cx));
+                self.editor_pane.update(cx, |pane, cx| {
+                    pane.open(path, true, window, cx);
+                    pane.palette_clicked();
+                });
+            }
+            QuickOpenEvent::GoTo(position) => {
+                self.show_file(window, cx);
+                self.editor_pane.update(cx, |pane, cx| {
+                    pane.go_to(*position, window, cx);
+                    pane.focus_active(window, cx);
+                    pane.palette_clicked();
+                });
             }
             QuickOpenEvent::Dismissed => self.focus_page(window, cx),
+            QuickOpenEvent::ClickedOutside => {
+                self.focus_page(window, cx);
+                self.editor_pane
+                    .update(cx, |pane, _| pane.palette_clicked());
+            }
         }
-        cx.notify();
     }
 
     /// File dibuat/dihapus → index quick open basi.
@@ -641,6 +670,13 @@ impl KilatWindow {
                     .update(cx, |pane, cx| pane.open(path, permanent, window, cx));
             }
             FileTreeEvent::Renamed { from, to } => {
+                for path in &mut self.recent {
+                    match path.strip_prefix(from) {
+                        Ok(rest) if rest.as_os_str().is_empty() => *path = to.clone(),
+                        Ok(rest) => *path = to.join(rest),
+                        Err(_) => {}
+                    }
+                }
                 self.editor_pane
                     .update(cx, |pane, cx| pane.rename_path(from, to, cx));
             }
@@ -663,6 +699,11 @@ impl KilatWindow {
             EditorPaneEvent::LoadFailed(path) => self.show_requested(path, window, cx),
             EditorPaneEvent::ActiveChanged(path) => {
                 if let Some(path) = path {
+                    self.recent.retain(|recent| recent != path);
+                    self.recent.push(path.clone());
+                    if self.recent.len() > MAX_REMEMBERED {
+                        self.recent.remove(0);
+                    }
                     self.show_requested(path, window, cx);
                 }
                 // Menutup file tidak meninggalkan halaman pencarian, tetapi
@@ -673,6 +714,14 @@ impl KilatWindow {
                 }
                 self.file_tree
                     .update(cx, |tree, cx| tree.select(path.clone(), cx));
+                if let Some(quick_open) = &self.quick_open
+                    && self.quick_open_visible
+                {
+                    let context = self.quick_open_context(cx);
+                    quick_open.update(cx, |quick_open, cx| {
+                        quick_open.refresh(context, window, cx);
+                    });
+                }
                 cx.notify();
             }
         }
@@ -699,18 +748,25 @@ impl KilatWindow {
     }
 
     fn new_file(&mut self, action: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.is_some() {
+            self.hide_quick_open(cx);
+        }
         self.file_tree
             .update(cx, |tree, cx| tree.new_file(action, window, cx));
     }
 
     fn find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_file(window, cx);
+        if self.show_file(window, cx) {
+            self.hide_quick_open(cx);
+        }
         self.editor_pane
             .update(cx, |pane, cx| pane.open_find(false, window, cx));
     }
 
     fn find_replace(&mut self, _: &FindReplace, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_file(window, cx);
+        if self.show_file(window, cx) {
+            self.hide_quick_open(cx);
+        }
         self.editor_pane
             .update(cx, |pane, cx| pane.open_find(true, window, cx));
     }
@@ -909,21 +965,7 @@ impl Render for KilatWindow {
                     ),
             )
             .child(watch_clicks)
-            .when_some(
-                self.quick_open.clone().filter(|_| self.quick_open_visible),
-                |root, quick_open| {
-                    root.child(
-                        div()
-                            .absolute()
-                            .top(px(56.))
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(quick_open),
-                    )
-                },
-            )
+            .children(self.quick_open.clone().filter(|_| self.quick_open_visible))
     }
 }
 
@@ -953,7 +995,7 @@ mod tests {
     use kilat_config::{Keymap, Settings};
     use kilat_editor::EditorBackend as _;
 
-    use super::{KilatWindow, MainWindowInit, Page};
+    use super::{FileTreeEvent, KilatWindow, MainWindowInit, Page};
 
     /// Buka window seperti app sungguhan (`gpui_kit::open_window` membungkus
     /// view dengan `Root`, dibutuhkan notifikasi dan dialog).
@@ -1744,6 +1786,306 @@ mod tests {
         finish_closing(vcx);
         vcx.simulate_input("Z");
         assert_eq!(text_of(vcx, &backend), "Za\nYb\ncdXef\n");
+    }
+
+    /// Isi palet Cari file.
+    fn palette_rows(root: &Entity<KilatWindow>, vcx: &mut VisualTestContext) -> Vec<String> {
+        let quick_open = root.read_with(vcx, |root, _| root.quick_open.clone().unwrap());
+        quick_open.read_with(vcx, |quick_open, _| {
+            let rows = quick_open.results().iter();
+            rows.map(|row| row.path.clone()).collect()
+        })
+    }
+
+    fn palette_open(root: &Entity<KilatWindow>, vcx: &mut VisualTestContext) -> bool {
+        root.read_with(vcx, |root, _| root.quick_open_visible)
+    }
+
+    /// AC T28: kolom kosong berisi file yang terakhir dibuka di window ini,
+    /// termasuk yang sudah ditutup; tanpa itu, daftar file.
+    #[gpui_kit::test]
+    fn palette_lists_recent_files(cx: &mut TestAppContext) {
+        let names: Vec<String> = (0..11).map(|ix| format!("src/f{ix}.rs")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (root, vcx, _tmp) = project_window(cx, &names);
+        vcx.simulate_keystrokes("cmd-p");
+        vcx.run_until_parked();
+        assert_eq!(palette_rows(&root, vcx).len(), names.len());
+        assert!(vcx.debug_bounds("Terakhir dibuka").is_none());
+        vcx.simulate_keystrokes("escape");
+
+        // Satu file aktif saja belum menjadi riwayat.
+        open_in_order(&root, vcx, &names[..1]);
+        vcx.simulate_keystrokes("cmd-p");
+        vcx.run_until_parked();
+        assert_eq!(palette_rows(&root, vcx).len(), names.len());
+        vcx.simulate_keystrokes("escape");
+
+        open_in_order(&root, vcx, &names[1..]);
+        open_in_order(&root, vcx, &names[5..6]);
+        let deleted = root.read_with(vcx, |root, _| {
+            root.workspace.as_ref().unwrap().root().join(names[8])
+        });
+        fs::remove_file(deleted).unwrap();
+        // `f5` ditutup, jadi tetangganya, `f6`, yang aktif.
+        vcx.simulate_keystrokes("cmd-w cmd-p");
+        let expected = [5, 10, 9, 7, 4, 3, 2, 1].map(|ix| names[ix]);
+        assert_eq!(palette_rows(&root, vcx), expected);
+        assert!(vcx.debug_bounds("Terakhir dibuka").is_some());
+        vcx.simulate_keystrokes("escape");
+        root.update(vcx, |root, cx| {
+            let folder = root.workspace.as_ref().unwrap().root().join("src");
+            let (from, to) = (folder.join("f3.rs"), folder.join("g3.rs"));
+            fs::rename(&from, &to).unwrap();
+            root.file_tree
+                .update(cx, |_, cx| cx.emit(FileTreeEvent::Renamed { from, to }));
+        });
+        vcx.simulate_keystrokes("cmd-p");
+        assert_eq!(palette_rows(&root, vcx)[5], "src/g3.rs");
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        assert!(!palette_open(&root, vcx));
+        assert!(listed(&root, vcx).contains(&"*f5.rs".to_string()));
+    }
+
+    /// AC T28: `:baris:kolom` di Cmd+P dan Cmd+G; di luar isi file menuju yang
+    /// terdekat.
+    #[gpui_kit::test]
+    fn palette_goes_to_a_line(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "a\nb\n  cdef");
+        for (keys, typed, line, column) in [
+            ("cmd-p", ":2", 1, 0),
+            ("cmd-g", "3:5", 2, 4),
+            ("cmd-g", "2:", 1, 0),
+            ("cmd-g", "99:99", 2, 6),
+            ("cmd-g", "99:2", 2, 1),
+            ("cmd-p", ":1:9", 0, 1),
+        ] {
+            vcx.simulate_keystrokes(keys);
+            vcx.simulate_input(typed);
+            assert!(vcx.debug_bounds("palette-row-0").is_some(), "{typed}");
+            vcx.simulate_keystrokes("enter");
+            assert!(!palette_open(&root, vcx));
+            let cursor = vcx.update(|_, cx| backend.cursor(cx));
+            assert_eq!((cursor.line, cursor.column), (line, column), "{typed}");
+        }
+        // Belum berupa nomor baris: Enter tidak memindahkan apa pun.
+        for typed in ["", "0", "x"] {
+            vcx.simulate_keystrokes("cmd-g");
+            vcx.simulate_input(typed);
+            assert!(vcx.debug_bounds("palette-row-0").is_none(), "{typed}");
+            let hint = "Ketik nomor baris, 1 sampai 3. Kolom boleh ditambahkan, misalnya :16:25";
+            assert!(vcx.debug_bounds(hint).is_some(), "{typed}");
+            vcx.simulate_keystrokes("enter");
+            assert!(palette_open(&root, vcx), "{typed}");
+            vcx.simulate_keystrokes("escape");
+        }
+        let cursor = vcx.update(|_, cx| backend.cursor(cx));
+        assert_eq!((cursor.line, cursor.column), (0, 1));
+    }
+
+    /// AC T28: klik di luar menutup palet dan mengembalikan ketikan ke editor;
+    /// klik di dalamnya, klik ganda yang membukanya, dan Tab tidak.
+    #[gpui_kit::test]
+    fn palette_closes_by_clicking_outside(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "ab");
+        let position = vcx.debug_bounds("Baris 1, kolom 1").unwrap().center();
+        drag(vcx, position, 0., 1);
+        drag(vcx, position, 0., 2);
+        assert!(palette_open(&root, vcx));
+        vcx.simulate_keystrokes("escape");
+        let search = vcx.debug_bounds("find-file").unwrap().center();
+        drag(vcx, search, 0., 1);
+        drag(vcx, search, 0., 2);
+        assert!(palette_open(&root, vcx));
+        vcx.simulate_keystrokes("escape cmd-g");
+        let palette = vcx.debug_bounds("palette").unwrap();
+        vcx.simulate_click(
+            palette.bottom_left() + point(px(40.), px(-8.)),
+            Modifiers::none(),
+        );
+        vcx.simulate_keystrokes("tab");
+        assert!(palette_open(&root, vcx));
+        vcx.simulate_input("1:2");
+        assert!(vcx.debug_bounds("palette-row-0").is_some());
+        assert_eq!(text_of(vcx, &backend), "ab");
+
+        let outside = palette.bottom_left() + point(px(40.), px(60.));
+        vcx.simulate_click(outside, Modifiers::none());
+        assert!(!palette_open(&root, vcx));
+        let cursor = vcx.update(|_, cx| backend.cursor(cx));
+        assert_eq!((cursor.line, cursor.column), (0, 0));
+        vcx.simulate_input("X");
+        assert_eq!(text_of(vcx, &backend), "Xab");
+    }
+
+    /// AC T28: di window terkecil palet muat walaupun hasilnya banyak, dan
+    /// pilihan terakhir tetap terlihat.
+    #[gpui_kit::test]
+    fn palette_fits_the_smallest_window(cx: &mut TestAppContext) {
+        let names: Vec<String> = (0..60).map(|ix| format!("src/f{ix}.rs")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (_root, vcx, _tmp) = project_window(cx, &names);
+        for (width, height) in [(1280., 800.), (640., 400.)] {
+            vcx.simulate_resize(size(px(width), px(height)));
+            vcx.simulate_keystrokes("cmd-p");
+            vcx.run_until_parked();
+            vcx.simulate_keystrokes("up");
+            vcx.run_until_parked();
+            let palette = vcx.debug_bounds("palette").unwrap();
+            assert_eq!(palette.top(), px(56.));
+            assert_eq!(palette.size.width, px(640.).min(px(width - 24.)));
+            assert!(palette.bottom() <= px(height - 20.), "{palette:?}");
+            let hints = vcx.debug_bounds("palette-hints").unwrap();
+            assert!(hints.bottom() <= palette.bottom(), "{hints:?} {palette:?}");
+            let last = vcx.debug_bounds("palette-row-49").unwrap();
+            assert_eq!(last.size.height, px(32.));
+            assert!(last.bottom() <= hints.top(), "{last:?} {hints:?}");
+            vcx.simulate_keystrokes("escape");
+        }
+    }
+
+    /// Enter sebelum pencarian selesai membuka hasil ketikan terakhir, bukan
+    /// baris yang masih tampil dari ketikan sebelumnya.
+    #[gpui_kit::test]
+    fn enter_waits_for_the_search(cx: &mut TestAppContext) {
+        let (root, vcx, _tmp) = project_window(cx, &["a.rs", "b.rs", "order.rs"]);
+        open_in_order(&root, vcx, &["a.rs", "b.rs"]);
+        vcx.simulate_keystrokes("cmd-p");
+        let quick_open = root.read_with(vcx, |root, _| root.quick_open.clone().unwrap());
+        quick_open.update_in(vcx, |quick_open, window, cx| {
+            quick_open.type_and_confirm("order", window, cx);
+        });
+        vcx.run_until_parked();
+        assert!(!palette_open(&root, vcx));
+        assert!(listed(&root, vcx).contains(&"*order.rs".to_string()));
+
+        // Klik membuka baris yang terlihat, walaupun pencarian belum selesai.
+        vcx.simulate_keystrokes("cmd-p");
+        assert_eq!(palette_rows(&root, vcx), ["b.rs", "a.rs"]);
+        quick_open.update_in(vcx, |quick_open, window, cx| {
+            quick_open.type_and_click("order", 1, window, cx);
+        });
+        vcx.run_until_parked();
+        assert!(listed(&root, vcx).contains(&"*a.rs".to_string()));
+    }
+
+    /// Index yang selesai dibangun ulang tidak menggeser pilihan dan tidak
+    /// membatalkan Enter.
+    #[gpui_kit::test]
+    fn new_index_keeps_the_choice(cx: &mut TestAppContext) {
+        let (root, vcx, _tmp) = project_window(cx, &["a.rs", "b.rs", "c.rs", "order.rs"]);
+        open_in_order(&root, vcx, &["a.rs", "b.rs", "c.rs"]);
+        let index = root.read_with(vcx, |root, _| root.file_index.clone().unwrap());
+        let quick_open = |vcx: &mut VisualTestContext| {
+            root.read_with(vcx, |root, _| root.quick_open.clone().unwrap())
+        };
+        for (typed, expected) in [("", "*a.rs"), ("rs", "")] {
+            vcx.simulate_keystrokes("cmd-p");
+            vcx.simulate_input(typed);
+            vcx.run_until_parked();
+            vcx.simulate_keystrokes("down");
+            let second = palette_rows(&root, vcx)[1].clone();
+            let new_index = index.clone();
+            quick_open(vcx).update(vcx, |quick_open, cx| quick_open.set_index(new_index, cx));
+            vcx.run_until_parked();
+            vcx.simulate_keystrokes("enter");
+            vcx.run_until_parked();
+            let second = format!("*{second}");
+            assert!(expected.is_empty() || expected == second);
+            assert!(listed(&root, vcx).contains(&second), "{typed}");
+        }
+
+        vcx.simulate_keystrokes("cmd-p");
+        quick_open(vcx).update_in(vcx, |quick_open, window, cx| {
+            quick_open.type_and_confirm("order", window, cx);
+            quick_open.set_index(index.clone(), cx);
+        });
+        vcx.run_until_parked();
+        assert!(listed(&root, vcx).contains(&"*order.rs".to_string()));
+    }
+
+    /// Index baru di tengah pencarian: yang dibuka hasil teratas, bukan pilihan
+    /// dari ketikan sebelumnya yang kebetulan juga cocok.
+    #[gpui_kit::test]
+    fn new_index_forgets_an_older_choice(cx: &mut TestAppContext) {
+        let (root, vcx, _tmp) = project_window(cx, &["a.rs", "b.rs", "c.rs"]);
+        open_in_order(&root, vcx, &["b.rs", "c.rs"]);
+        let index = root.read_with(vcx, |root, _| root.file_index.clone().unwrap());
+        vcx.simulate_keystrokes("cmd-p");
+        assert_eq!(palette_rows(&root, vcx), ["b.rs"]);
+        let quick_open = root.read_with(vcx, |root, _| root.quick_open.clone().unwrap());
+        quick_open.update_in(vcx, |quick_open, window, cx| {
+            quick_open.type_and_confirm("rs", window, cx);
+            quick_open.set_index(index, cx);
+        });
+        vcx.run_until_parked();
+        assert!(listed(&root, vcx).contains(&"*a.rs".to_string()));
+    }
+
+    /// File terakhir yang menjadi aktif lagi tidak tertinggal di daftarnya.
+    #[gpui_kit::test]
+    fn reopened_file_leaves_the_recent_list(cx: &mut TestAppContext) {
+        let (root, vcx, _tmp) = project_window(cx, &["a.rs", "b.rs"]);
+        open_in_order(&root, vcx, &["b.rs"]);
+        vcx.simulate_keystrokes("cmd-w cmd-p");
+        assert_eq!(palette_rows(&root, vcx), ["b.rs"]);
+        vcx.simulate_keystrokes("cmd-shift-t");
+        vcx.run_until_parked();
+        assert_eq!(palette_rows(&root, vcx).len(), 2);
+        assert!(vcx.debug_bounds("Terakhir dibuka").is_none());
+    }
+
+    /// File aktif yang berganti selama palet terbuka tidak merebut ketikannya,
+    /// dan baris tujuannya milik file yang baru.
+    #[gpui_kit::test]
+    fn palette_keeps_typing_when_the_file_changes(cx: &mut TestAppContext) {
+        let (root, vcx, _tmp) = project_window(cx, &["a.rs", "b.rs"]);
+        open_in_order(&root, vcx, &["a.rs", "b.rs"]);
+        let texts = |vcx: &mut VisualTestContext| {
+            root.read_with(vcx, |root, cx| {
+                let documents = root.editor_pane.read(cx).documents();
+                let texts = documents.iter().map(|doc| doc.backend.text(cx));
+                texts.collect::<Vec<_>>()
+            })
+        };
+        let before = texts(vcx);
+        for keys in ["cmd-alt-right", "cmd-w"] {
+            vcx.simulate_keystrokes("cmd-g");
+            vcx.simulate_keystrokes(keys);
+            vcx.run_until_parked();
+            vcx.simulate_input("1");
+            assert!(vcx.debug_bounds("palette-row-0").is_some(), "{keys}");
+            assert_eq!(texts(vcx), before[..texts(vcx).len()], "{keys}");
+            vcx.simulate_keystrokes("escape");
+            assert!(!palette_open(&root, vcx), "{keys}");
+        }
+        vcx.simulate_keystrokes("cmd-g cmd-f");
+        assert!(!palette_open(&root, vcx));
+    }
+
+    /// Klik kedua dari klik ganda di palet tidak sampai ke kode di belakangnya.
+    #[gpui_kit::test]
+    fn second_click_does_not_reach_the_code(cx: &mut TestAppContext) {
+        let line = "kata ".repeat(40);
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", &format!("{line}\n").repeat(9));
+        vcx.simulate_keystrokes("cmd-g");
+        vcx.simulate_input("2");
+        let row = vcx.debug_bounds("palette-row-0").unwrap().center();
+        drag(vcx, row, 0., 1);
+        assert!(!palette_open(&root, vcx));
+        drag(vcx, row, 0., 2);
+        let cursor = vcx.update(|_, cx| backend.cursor(cx));
+        assert_eq!((cursor.line, cursor.column), (1, 0));
+
+        vcx.simulate_keystrokes("cmd-g");
+        let palette = vcx.debug_bounds("palette").unwrap();
+        let outside = palette.bottom_left() + point(px(40.), px(20.));
+        drag(vcx, outside, 0., 1);
+        assert!(!palette_open(&root, vcx));
+        drag(vcx, outside, 0., 2);
+        let cursor = vcx.update(|_, cx| backend.cursor(cx));
+        assert_eq!((cursor.line, cursor.column), (1, 0));
     }
 
     /// AC T23: keterangan file aktif di baris atas; posisinya mengikuti kursor.

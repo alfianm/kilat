@@ -30,7 +30,7 @@ use kilat_theme::{Rgba, Theme as KilatThemeData};
 use kilat_workspace::Workspace;
 
 use crate::{
-    Find, FindInProject, FindReplace, ToggleSidebar,
+    Find, FindInProject, FindReplace, QuickOpenFile, ToggleSidebar,
     assets::AppAssets,
     file_tree::FileTreeView,
     fonts,
@@ -76,6 +76,16 @@ fn ui_shots() {
         let out = dir.join(format!("cari-{width}x{height}.png"));
         let window_size = size(px(width.into()), px(height.into()));
         draw_search(&project, query, window_size, &out);
+    }
+    for ((width, height), query, name) in [
+        (SIZES[1], "", "palet-terakhir"),
+        (SIZES[1], "order", "palet-cari"),
+        (SIZES[1], ":16:5", "palet-baris"),
+        (SIZES[0], "o", "palet-cari"),
+    ] {
+        let out = dir.join(format!("{name}-{width}x{height}.png"));
+        let window_size = size(px(width.into()), px(height.into()));
+        draw_palette(&project, query, window_size, &out);
     }
     for ((width, height), query, replace) in [
         (SIZES[0], "tidakada", false),
@@ -397,6 +407,45 @@ fn draw_find(
             );
         }
     }
+}
+
+/// Palet Cari file untuk `query`, di atas window dengan beberapa file terbuka.
+fn draw_palette(project: &Path, query: &'static str, window_size: Size<Pixels>, out: &Path) {
+    let settings = Settings::default();
+    let (mut cx, theme) = start_app(&settings);
+    let (window, _) = open_project(project, settings, &mut cx);
+    resize(window, window_size, &mut cx);
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_action(Box::new(QuickOpenFile), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    type_text(query, window, &mut cx);
+    let image = cx.capture_screenshot(window).unwrap();
+    image.save(out).unwrap();
+
+    let count = |color: Rgba, x: u32| {
+        let color = [color.r, color.g, color.b, 255];
+        let mut column = 2 * 56..image.height();
+        column
+            .by_ref()
+            .filter(|y| image.get_pixel(x, *y).0 == color)
+            .count()
+    };
+    // Satu baris terpilih setinggi 32 px berlatar `raised` (ditambah garis di
+    // bawah kolom dan di atas petunjuk), dengan tanda yang menyala.
+    let left = (image.width() - 2 * 640.min(image.width() / 2 - 24)) / 2;
+    let selected = count(theme.colors.raised, left + 2 * 44);
+    assert!(
+        (64..=68).contains(&selected),
+        "{selected} di {}",
+        out.display()
+    );
+    let mark = count(theme.colors.accent, left + 2 * 22);
+    assert!(mark >= 30, "tanda terpilih {mark} di {}", out.display());
+    // Halaman di belakangnya redup.
+    let sidebar = image.get_pixel(4, image.height() - 4).0;
+    assert!(sidebar[0] < theme.colors.sidebar.r, "{sidebar:?}");
 }
 
 /// `pixel` ada di garis lurus antara kedua warna.

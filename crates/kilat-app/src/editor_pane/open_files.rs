@@ -34,6 +34,9 @@ pub(super) enum Clicked {
     /// Tombol tutup di daftar Terbuka: klik kedua menutup file yang naik ke
     /// sana.
     Close,
+    /// Palet yang tertutup oleh klik pertama: klik kedua bukan untuk halaman
+    /// di belakangnya.
+    Palette,
 }
 
 impl EditorPane {
@@ -248,6 +251,11 @@ impl EditorPane {
         .absolute()
     }
 
+    /// Klik pertama menutup palet Cari file.
+    pub fn palette_clicked(&mut self) {
+        self.clicked = Some(Clicked::Palette);
+    }
+
     /// Sesudah klik pertama daftar Terbuka bertambah atau berkurang, sehingga
     /// klik kedua di titik yang sama bisa mengenai baris atau tombol lain.
     fn on_mouse_down(
@@ -265,6 +273,7 @@ impl EditorPane {
                 self.open(path, true, window, cx);
                 cx.stop_propagation();
             }
+            Some(Clicked::Palette) => cx.stop_propagation(),
             // Menutup beberapa file berturut-turut tetap bisa selama masih ada
             // baris di bawah pointer.
             Some(Clicked::Close) => {

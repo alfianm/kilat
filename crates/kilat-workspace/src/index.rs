@@ -3,6 +3,7 @@
 
 use std::{
     cmp::Reverse,
+    ops::Range,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -29,6 +30,57 @@ pub struct IndexMatch {
     /// Path relatif terhadap root.
     pub path: String,
     pub score: u32,
+    /// Rentang byte `path` yang cocok dengan query, terurut.
+    pub matched: Vec<Range<usize>>,
+}
+
+impl IndexMatch {
+    /// File yang ditampilkan tanpa dicari.
+    pub fn unmatched(path: String) -> Self {
+        Self {
+            path,
+            score: 0,
+            matched: Vec::new(),
+        }
+    }
+}
+
+/// Rentang byte `path` yang cocok dengan `pattern`; huruf yang bersebelahan
+/// digabung.
+fn matched_ranges(path: &str, pattern: &Pattern, matcher: &mut Matcher) -> Vec<Range<usize>> {
+    let (mut buf, mut indices) = (Vec::new(), Vec::new());
+    let haystack = Utf32Str::new(path, &mut buf);
+    pattern.indices(haystack, matcher, &mut indices);
+    indices.sort_unstable();
+    indices.dedup();
+    // Letak setiap huruf versi nucleo. Untuk ASCII indeksnya adalah byte; selain
+    // itu nucleo hanya menyimpan karakter pertama setiap grapheme, yang dicari
+    // lagi di sini secara berurutan.
+    let mut places: Vec<usize> = Vec::new();
+    if let Utf32Str::Unicode(letters) = haystack {
+        let mut chars = path.char_indices();
+        places.extend(letters.iter().filter_map(|letter| {
+            let (place, _) = chars.find(|(_, char)| char == letter)?;
+            Some(place)
+        }));
+    }
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    for ix in indices {
+        let start = match haystack {
+            Utf32Str::Ascii(_) => Some(ix as usize),
+            Utf32Str::Unicode(_) => places.get(ix as usize).copied(),
+        };
+        let letter = start.and_then(|start| Some((start, path.get(start..)?.chars().next()?)));
+        let Some((start, letter)) = letter else {
+            continue;
+        };
+        let end = start + letter.len_utf8();
+        match ranges.last_mut() {
+            Some(last) if last.end == start => last.end = end,
+            _ => ranges.push(start..end),
+        }
+    }
+    ranges
 }
 
 impl FileIndex {
@@ -111,10 +163,7 @@ impl FileIndex {
                 .files
                 .iter()
                 .take(limit)
-                .map(|path| IndexMatch {
-                    path: path.clone(),
-                    score: 0,
-                })
+                .map(|path| IndexMatch::unmatched(path.clone()))
                 .collect();
         }
         let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
@@ -136,6 +185,7 @@ impl FileIndex {
             .map(|(score, ix)| IndexMatch {
                 path: self.files[ix].clone(),
                 score,
+                matched: matched_ranges(&self.files[ix], &pattern, &mut matcher),
             })
             .collect()
     }
@@ -216,6 +266,45 @@ mod tests {
         );
         assert_eq!(index.search("re", 1).len(), 1);
         assert!(index.search("zzzz", 10).is_empty());
+    }
+
+    /// AC T28: huruf yang cocok diketahui letaknya, juga di folder dan di nama
+    /// yang tidak ASCII.
+    #[test]
+    fn matched_letters_have_places() {
+        let index = |file: &str| FileIndex {
+            files: vec![file.to_string()],
+            ..Default::default()
+        };
+        for (file, query, expected) in [
+            ("src/order.rs", "order", vec!["order"]),
+            (
+                "app/UserController.php",
+                "usrctrl",
+                vec!["Us", "rC", "tr", "l"],
+            ),
+            (
+                "views/order/index.php",
+                "order index",
+                vec!["order", "index"],
+            ),
+            (
+                "views/order/index.php",
+                "index order",
+                vec!["order", "index"],
+            ),
+            ("a/pesanän.rs", "än", vec!["än"]),
+            // `é` sebagai dua karakter, seperti yang ditulis sebagian program.
+            ("cafe\u{301}/日本.rs", "日", vec!["日"]),
+            ("cafe\u{301}/menu.rs", "menu", vec!["menu"]),
+            ("👨\u{200d}👨 a.rs", "rs", vec!["rs"]),
+        ] {
+            let results = index(file).search(query, 1);
+            let ranges = results[0].matched.iter().cloned();
+            let matched: Vec<_> = ranges.map(|range| &file[range]).collect();
+            assert_eq!(matched, expected, "{file} {query}");
+        }
+        assert!(index("a.rs").search("", 1)[0].matched.is_empty());
     }
 
     /// AC T12: index 50.000 nama file < 1 detik.
