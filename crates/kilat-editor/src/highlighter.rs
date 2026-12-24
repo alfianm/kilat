@@ -62,22 +62,22 @@ impl KilatHighlighter {
     }
 }
 
-/// Buang warna `runs` di dalam `found`. Keduanya terurut; `runs` tetap tanpa
+/// Buang warna `runs` di dalam `places`. Keduanya terurut; `runs` tetap tanpa
 /// celah.
 fn uncolored(
     runs: Vec<(Range<usize>, HighlightStyle)>,
-    found: &[Range<usize>],
+    places: &[Range<usize>],
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     let mut result = Vec::with_capacity(runs.len());
     let first = runs.first().map_or(0, |(run, _)| run.start);
-    let mut found = found[found.partition_point(|range| range.end <= first)..]
+    let mut places = places[places.partition_point(|range| range.end <= first)..]
         .iter()
         .peekable();
     for (run, style) in runs {
         let mut start = run.start;
         while start < run.end {
-            while found.next_if(|range| range.end <= start).is_some() {}
-            let (end, style) = match found.peek() {
+            while places.next_if(|range| range.end <= start).is_some() {}
+            let (end, style) = match places.peek() {
                 Some(range) if range.start <= start => {
                     let color = None;
                     (range.end, HighlightStyle { color, ..style })
@@ -123,9 +123,9 @@ impl KilatHighlighter {
     ) {
         // Highlighter yang baru dibuat menerima edit kosong: teksnya masih sama.
         let is_change =
-            |edit: &InputEdit| edit.start_byte < edit.old_end_byte.max(edit.new_end_byte);
-        if edits.iter().any(is_change) {
-            self.shared.text_changed();
+            |edit: &&InputEdit| edit.start_byte < edit.old_end_byte.max(edit.new_end_byte);
+        for edit in edits.iter().filter(is_change) {
+            self.shared.text_changed(edit);
         }
         let language = self.language;
         let source = Arc::new(text.to_string());
@@ -258,7 +258,8 @@ impl InputHighlighter for KilatHighlighter {
         if cursor < range.end {
             runs.push((cursor..range.end, HighlightStyle::default()));
         }
-        uncolored(runs, &self.shared.found.borrow())
+        let runs = uncolored(runs, &self.shared.found.borrow());
+        uncolored(runs, &self.shared.brackets_in(range))
     }
 
     fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {

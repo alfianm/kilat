@@ -69,6 +69,7 @@ fn ui_shots() {
     }
     let out = dir.join("tanpa-sidebar.png");
     draw_main_window(&project, size(px(1280.), px(800.)), false, &out);
+    draw_brackets(&project, &dir.join("kurung.png"));
     draw_open_files(&project, &dir.join("terbuka.png"));
     draw_tree(&dir.join("tree.png"));
     // Kecocokan pertama `dict` ada di kolom 42, di luar halaman selebar 368 px.
@@ -253,6 +254,28 @@ fn draw_main_window(project: &Path, window_size: Size<Pixels>, sidebar: bool, ou
         colors.push(theme.colors.guide);
     }
     for color in colors {
+        let expected = [color.r, color.g, color.b, 255];
+        assert!(
+            image.pixels().any(|pixel| pixel.0 == expected),
+            "{color} tidak ada di {}",
+            out.display()
+        );
+    }
+}
+
+/// Kode TypeScript di editor. Token kurungnya juga berwarna, tidak seperti di
+/// PHP yang ada di gambar lain, jadi di sini terlihat mana yang menang (T32).
+fn draw_brackets(project: &Path, out: &Path) {
+    let settings = Settings::default();
+    let (mut cx, theme) = start_app(&settings);
+    let (window, view) = open_project(project, settings, &mut cx);
+    let project = Workspace::open(project, true).unwrap();
+    open_file(project.root().join(FILES[2]), window, &view, &mut cx);
+    resize(window, size(px(1280.), px(800.)), &mut cx);
+    let image = cx.capture_screenshot(window).unwrap();
+    image.save(out).unwrap();
+    for depth in 0..3 {
+        let color = theme.bracket_color(depth);
         let expected = [color.r, color.g, color.b, 255];
         assert!(
             image.pixels().any(|pixel| pixel.0 == expected),

@@ -217,8 +217,7 @@ mod tests {
 
     /// AC T26: di contoh semua bahasa, setiap huruf di setiap baris hasil
     /// bergaya sama dengan di editor. Kurungnya dibandingkan dengan warna yang
-    /// diminta dari editor; yang digambarnya kadang warna token, karena
-    /// `combine_highlights` tidak tentu memilih yang mana.
+    /// diminta dari editor; kilat-editor menguji bahwa warna itu yang tergambar.
     #[gpui_kit::test]
     fn results_look_like_the_editor(cx: &mut TestAppContext) {
         let (theme, syntax) = start(cx);

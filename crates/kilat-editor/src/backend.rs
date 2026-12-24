@@ -10,7 +10,8 @@ use std::{
 use gpui_kit::base::input::{DiagnosticColors, InputEditorStyle};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
-    Editor, EditorState, InputEvent, Position, TabSize, TextDecoration, TextDecorationCollection,
+    Editor, EditorState, InputEdit, InputEvent, Position, TabSize, TextDecoration,
+    TextDecorationCollection,
 };
 use gpui_kit::*;
 use kilat_syntax::LanguageId;
@@ -65,6 +66,7 @@ impl Decoration {
 /// Dekorasi satu lapisan selain [`DecorationLayer::Search`].
 #[derive(Default)]
 struct Layer {
+    /// Terurut, termasuk yang sedang tertutup.
     all: Vec<Decoration>,
     /// Ada yang sedang tertutup hasil pencarian.
     covered: bool,
@@ -73,32 +75,66 @@ struct Layer {
 /// Dipakai bersama [`CodeEditorBackend`] dan highlighter-nya.
 ///
 /// Kalau beberapa gaya bertumpuk, pustaka tidak menentukan warna mana yang
-/// menang. Padahal tulisan hasil pencarian harus terbaca di atas latarnya. Jadi
-/// di dalam hasil pencarian, highlighter tidak memberi warna dan dekorasi
-/// lapisan lain tidak dipasang.
+/// menang. Padahal tulisan hasil pencarian harus terbaca di atas latarnya, dan
+/// kurung memakai warna kedalamannya. Jadi di keduanya highlighter tidak memberi
+/// warna, dan di dalam hasil pencarian dekorasi lapisan lain tidak dipasang.
 #[derive(Default)]
 pub(crate) struct Shared {
     /// Letak hasil pencarian yang tampil, terurut.
     pub(crate) found: RefCell<Vec<Range<usize>>>,
     layers: RefCell<[Layer; 2]>,
+    /// Ada dekorasi terpasang yang melebar karena teksnya diganti.
+    stretched: Cell<bool>,
+}
+
+/// Ada hasil pencarian `found` yang mengenai `range`.
+fn covers(found: &[Range<usize>], range: &Range<usize>) -> bool {
+    let next = found.partition_point(|found| found.end <= range.start);
+    found.get(next).is_some_and(|found| found.start < range.end)
 }
 
 impl Shared {
-    /// Letak dekorasi yang tersimpan tidak berlaku lagi. Yang sudah terpasang
-    /// digeser pustaka sampai penggantinya selesai dihitung.
-    pub(crate) fn text_changed(&self) {
-        self.layers.take();
+    /// Geser letak yang tersimpan mengikuti `edit`, seperti pustaka menggeser
+    /// dekorasi yang terpasang. Dekorasi di teks yang diganti dibuang, karena
+    /// pustaka melebarkannya menjadi seluruh teks penggantinya. Yang tertutup
+    /// juga dibuang, sampai penggantinya selesai dihitung.
+    pub(crate) fn text_changed(&self, edit: &InputEdit) {
+        let found = self.found.borrow();
+        for layer in self.layers.borrow_mut().iter_mut() {
+            if std::mem::take(&mut layer.covered) {
+                layer.all.retain(|item| !covers(&found, &item.range));
+            }
+            let shown = layer.all.len();
+            layer.all.retain_mut(|decoration| {
+                let range = &mut decoration.range;
+                if range.start < edit.old_end_byte {
+                    return range.end <= edit.start_byte;
+                }
+                let shift = |offset: usize| offset - edit.old_end_byte + edit.new_end_byte;
+                *range = shift(range.start)..shift(range.end);
+                true
+            });
+            // Kalau teksnya hanya dihapus, pustaka juga membuangnya, karena
+            // kurung hanya satu byte.
+            if layer.all.len() < shown && edit.start_byte < edit.new_end_byte {
+                self.stretched.set(true);
+            }
+        }
+    }
+
+    /// Letak kurung berwarna di `range`, terurut.
+    pub(crate) fn brackets_in(&self, range: &Range<usize>) -> Vec<Range<usize>> {
+        let all = &self.layers.borrow()[DecorationLayer::Brackets as usize].all;
+        let first = all.partition_point(|bracket| bracket.range.end <= range.start);
+        let places = all[first..].iter().map(|bracket| bracket.range.clone());
+        places.take_while(|place| place.start < range.end).collect()
     }
 
     /// Dekorasi `layer` yang tidak tertutup hasil pencarian, atau `None` kalau
     /// yang terpasang masih sama. `replaced` kalau isi lapisannya baru.
     fn uncovered(&self, layer: usize, replaced: bool) -> Option<Vec<TextDecoration>> {
         let found = self.found.borrow();
-        let is_covered = |decoration: &&Decoration| {
-            let range = &decoration.range;
-            let next = found.partition_point(|found| found.end <= range.start);
-            found.get(next).is_some_and(|found| found.start < range.end)
-        };
+        let is_covered = |decoration: &&Decoration| covers(&found, &decoration.range);
         let layer = &mut self.layers.borrow_mut()[layer];
         let covered = layer.all.iter().any(|decoration| is_covered(&decoration));
         let was_covered = std::mem::replace(&mut layer.covered, covered);
@@ -356,19 +392,19 @@ impl EditorBackend for CodeEditorBackend {
             .text_size(font_size);
         // `Editor` memasang gayanya sendiri setiap render. `prepaint` anak
         // pertama ini berjalan sesudah itu dan sebelum editor digambar.
-        let Self {
-            state,
-            decorations,
-            shared,
-            ..
-        } = self.clone();
+        let backend = self.clone();
         let restyle = canvas(
             move |_, _, cx| {
                 let style = editor_style(cx);
+                let state = &backend.state;
                 state.update(cx, |state, _| state.set_editor_style(style));
                 // Hasil pencarian ikut bergeser saat teksnya diubah.
-                let found = decorations[DecorationLayer::Search as usize].get_ranges(cx);
-                shared.found.replace(found);
+                let found = &backend.decorations[DecorationLayer::Search as usize];
+                backend.shared.found.replace(found.get_ranges(cx));
+                if backend.shared.stretched.take() {
+                    backend.show_uncovered(DecorationLayer::BracketMatch, true, cx);
+                    backend.show_uncovered(DecorationLayer::Brackets, true, cx);
+                }
             },
             |_, _, _, _| {},
         );
@@ -410,7 +446,9 @@ impl EditorBackend for CodeEditorBackend {
 
     fn set_decorations(&self, layer: DecorationLayer, decorations: &[Decoration], cx: &mut App) {
         if layer != DecorationLayer::Search {
-            self.shared.layers.borrow_mut()[layer as usize].all = decorations.to_vec();
+            let mut all = decorations.to_vec();
+            all.sort_unstable_by_key(|decoration| decoration.range.start);
+            self.shared.layers.borrow_mut()[layer as usize].all = all;
             self.show_uncovered(layer, true, cx);
             return;
         }
@@ -460,17 +498,17 @@ impl EditorBackend for CodeEditorBackend {
 
 #[cfg(test)]
 mod tests {
-    use std::ops::Range;
+    use std::{collections::BTreeMap, fs, iter, ops::Range, path::Path, rc::Rc};
 
-    use gpui_kit::component::input::HighlightStyleResolver;
+    use gpui_kit::component::input::{HighlightStyleResolver, InputHighlighter};
     use gpui_kit::{
         Context, HighlightStyle, Hsla, IntoElement, Render, TestAppContext, VisualTestContext,
-        Window, black, blue, combine_highlights, green, px, red, white,
+        Window, black, blue, combine_highlights, green, px, red, white, yellow,
     };
-    use kilat_syntax::LanguageId;
+    use kilat_syntax::{LanguageId, language};
 
     use super::{
-        CodeEditorBackend, Decoration, DecorationLayer, EditorBackend as _, EditorOptions,
+        CodeEditorBackend, Decoration, DecorationLayer, EditorBackend as _, EditorOptions, Shared,
     };
     use crate::highlighter::highlighter_factory;
 
@@ -540,6 +578,166 @@ mod tests {
         }
     }
 
+    /// Highlighter baru untuk teks `backend` yang sekarang.
+    fn highlighter(
+        backend: &CodeEditorBackend,
+        language: &str,
+        shared: Rc<Shared>,
+        vcx: &mut VisualTestContext,
+    ) -> Box<dyn InputHighlighter> {
+        vcx.update(|window, cx| {
+            let mut highlighter = highlighter_factory(shared)(language).unwrap();
+            backend.state.update(cx, |state, cx| {
+                highlighter.update(None, &state.text().clone(), false, window, cx);
+            });
+            highlighter
+        })
+    }
+
+    /// AC T32: di contoh semua bahasa dan di setiap posisi gulir, kurung
+    /// tergambar dengan warnanya sendiri dan latar pasangan di kursor, huruf lain
+    /// dengan warna tokennya. Sesudah teksnya diubah atau dimuat ulang, warna
+    /// kurung ikut bergeser dan tidak ada lagi di teks yang diganti. Gayanya
+    /// digabungkan dengan fungsi dan urutan yang sama dengan pustaka.
+    #[gpui_kit::test]
+    fn brackets_keep_their_own_colors(cx: &mut TestAppContext) {
+        const LINES: usize = 20;
+        let (backend, vcx) = open(cx, "");
+        let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        // Jumlah huruf yang salah warna dan kurung yang terlihat, per bahasa.
+        let mut wrong = BTreeMap::new();
+        let mut seen = BTreeMap::new();
+        let mut unmatched_seen = 0;
+        for language in language::all() {
+            if !language.has_grammar() || language.hidden {
+                continue;
+            }
+            let files = fs::read_dir(samples.join(language.name)).unwrap();
+            let mut files = files.map(|file| file.unwrap().path());
+            let sample = files.find(|path| path.extension() != Some("golden".as_ref()));
+            // Kurung terakhir tidak punya pasangan.
+            let text = fs::read_to_string(sample.unwrap()).unwrap() + ")\n";
+            let found = kilat_syntax::brackets(language.id, &text).unwrap();
+            unmatched_seen += found.unmatched.len();
+            let pairs = found.pairs.iter().flat_map(|pair| {
+                let color = [green(), red(), yellow()][pair.depth % 3];
+                [&pair.open, &pair.close].map(|range| decoration(range.clone(), color, None))
+            });
+            let unmatched = found.unmatched.iter();
+            let unmatched = unmatched.map(|range| decoration(range.clone(), white(), None));
+            let brackets: Vec<_> = pairs.chain(unmatched).collect();
+            let mut sorted = brackets.clone();
+            sorted.sort_by_key(|bracket| bracket.range.start);
+            let mut neighbors = sorted.windows(2);
+            let apart = neighbors.all(|two| two[0].range.end <= two[1].range.start);
+            assert!(apart, "{}: satu kurung punya dua warna", language.name);
+
+            // Baris di tengah disisipi, dihapus awalnya, lalu diganti seperti
+            // oleh Cmd+/.
+            let middle = sorted[sorted.len() / 2].range.clone();
+            let start = text[..middle.start].rfind('\n').map_or(0, |end| end + 1);
+            let end = middle.end + text[middle.end..].find('\n').unwrap();
+            let commented = format!("// {}", &text[start..end]);
+            let edits = [
+                (0..0, ""),
+                (start..start, "\n"),
+                (start..middle.end, ""),
+                (start..end, &commented),
+            ];
+            for (edited, inserted) in edits {
+                vcx.update(|window, cx| backend.set_text(&text, language.id, window, cx));
+                let old = shown(&backend, DecorationLayer::Brackets, vcx);
+                assert!(old.is_empty(), "{}: {old:?}", language.name);
+                vcx.update(|_, cx| {
+                    backend.set_decorations(DecorationLayer::Brackets, &brackets, cx);
+                });
+                vcx.update(|window, cx| {
+                    backend.replace_range(edited.clone(), inserted, window, cx);
+                });
+                vcx.run_until_parked();
+                let text = vcx.update(|_, cx| backend.text(cx));
+                let kept = sorted.iter().filter_map(|bracket| {
+                    let Range { start, end } = bracket.range;
+                    if end <= edited.start {
+                        return Some((start..end, bracket.style()));
+                    }
+                    let start = start.checked_sub(edited.end)? + edited.start + inserted.len();
+                    Some((start..start + bracket.range.len(), bracket.style()))
+                });
+                let brackets: Vec<_> = kept.collect();
+                let places: Vec<_> = brackets.iter().map(|(place, _)| place.clone()).collect();
+                let installed = shown(&backend, DecorationLayer::Brackets, vcx);
+                assert_eq!(installed, places, "{}: {inserted:?}", language.name);
+
+                let mut expected = vec![(None, None); text.len()];
+                let plain = highlighter(&backend, language.name, Rc::default(), vcx);
+                let tokens = plain.styles(&(0..text.len()), &Blue);
+                for (place, style) in tokens {
+                    expected[place].fill((style.color, None));
+                }
+                for (place, style) in &brackets {
+                    expected[place.clone()].fill((style.color, Some(black())));
+                }
+
+                let highlighter = highlighter(&backend, language.name, backend.shared.clone(), vcx);
+                let starts = text.match_indices('\n').map(|(end, _)| end + 1);
+                let starts: Vec<_> = iter::once(0).chain(starts).collect();
+                for (line, start) in starts.iter().enumerate() {
+                    let range = *start..*starts.get(line + LINES).unwrap_or(&text.len());
+                    let visible = brackets
+                        .iter()
+                        .filter(|(place, _)| range.contains(&place.start));
+                    let visible: Vec<_> = visible.cloned().collect();
+                    *seen.entry(language.name).or_insert(0) += visible.len();
+                    let matched = visible.iter().map(|(place, _)| {
+                        let background_color = Some(black());
+                        let style = HighlightStyle {
+                            background_color,
+                            ..Default::default()
+                        };
+                        (place.clone(), style)
+                    });
+                    let matched: Vec<_> = matched.collect();
+                    let drawn = combine_highlights(highlighter.styles(&range, &Blue), visible);
+                    for (place, style) in combine_highlights(drawn, matched) {
+                        let style = (style.color, style.background_color);
+                        let differs = expected[place].iter().filter(|own| **own != style);
+                        *wrong.entry(language.name).or_insert(0) += differs.count();
+                    }
+                }
+            }
+        }
+        assert!(seen["rust"] > 0 && seen["typescript"] > 0, "{seen:?}");
+        assert!(unmatched_seen > 0);
+        wrong.retain(|_, count| *count > 0);
+        assert!(wrong.is_empty(), "salah: {wrong:?} dari {seen:?}");
+    }
+
+    /// Edit dari beberapa kursor datang sekaligus, dan letak setiap edit sudah
+    /// memperhitungkan edit sebelumnya.
+    #[gpui_kit::test]
+    fn edits_from_many_cursors_move_brackets(cx: &mut TestAppContext) {
+        let (backend, vcx) = open(cx, TEXT);
+        vcx.update(|window, cx| {
+            backend.set_decorations(DecorationLayer::Brackets, &brackets(TEXT), cx);
+            backend.select_range(4..5, window, cx);
+            backend.add_selection(9..13, cx);
+        });
+        vcx.simulate_input("xy");
+        let text = vcx.update(|_, cx| backend.text(cx));
+        assert_eq!(text, "if (xy) { xy; }\n");
+        let expected: Vec<_> = brackets(&text).into_iter().map(|item| item.range).collect();
+        assert_eq!(shown(&backend, DecorationLayer::Brackets, vcx), expected);
+        assert_eq!(backend.shared.brackets_in(&(0..text.len())), expected);
+
+        vcx.simulate_keystrokes("cmd-z cmd-z");
+        assert_eq!(vcx.update(|_, cx| backend.text(cx)), TEXT);
+        // `(c)` ikut diganti tadi, jadi baru berwarna sesudah dihitung ulang.
+        let expected = [3..4, 5..6, 7..8, 15..16];
+        assert_eq!(shown(&backend, DecorationLayer::Brackets, vcx), expected);
+        assert_eq!(backend.shared.brackets_in(&(0..TEXT.len())), expected);
+    }
+
     /// Setiap huruf hasil pencarian memakai warna hasil itu, meskipun di sana
     /// juga ada warna sintaks, warna kurung, dan latar pasangan kurung. Gayanya
     /// digabungkan dengan fungsi dan urutan yang sama dengan pustaka.
@@ -547,13 +745,7 @@ mod tests {
     fn found_text_keeps_its_own_colors(cx: &mut TestAppContext) {
         let text = TEXT.repeat(100);
         let (backend, vcx) = open(cx, &text);
-        let highlighter = vcx.update(|window, cx| {
-            let mut highlighter = highlighter_factory(backend.shared.clone())("rust").unwrap();
-            backend.state.update(cx, |state, cx| {
-                highlighter.update(None, &state.text().clone(), false, window, cx);
-            });
-            highlighter
-        });
+        let highlighter = highlighter(&backend, "rust", backend.shared.clone(), vcx);
         let mut found: Vec<_> = places(&text, "if (a")
             .into_iter()
             .chain(places(&text, "(c);"))

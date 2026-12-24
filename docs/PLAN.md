@@ -319,6 +319,18 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 28m, review 11m, perbaikan 37m, re-review 8m; total 1j24m (terukur 5040s) — aktif ~654s, jeda 0s, tidak diketahui 18085s
+- [x] **T32. Warna kurung di editor** (S)
+  - AC1: di contoh semua bahasa dan di setiap posisi gulir, setiap kurung berpasangan tergambar dengan warna kedalamannya, dan kurung tanpa pasangan dengan merah
+  - AC2: di luar kurung itu warna token tidak berubah; di dalam hasil pencarian tetap hanya gaya hasil yang berlaku; pasangan di kursor tetap berlatar
+  - AC3: saat teks diubah, kurung yang sudah berwarna tetap benar sebelum letaknya dihitung ulang
+  - AC4: batas kecepatan di `script/perf-tests.sh` tetap lolos
+  - Verifikasi: dasar + perf
+  - Depends on: T27
+  <details><summary>2 verifikasi lulus · review lulus · 4 file</summary><pre>
+  - Bukti: {"head":"e327f9d595b964eb254ce0eb29c04b9f87ab4889","checks":{"script/verify.sh":{"outcome":"pass","result":"VERIFY OK, 252 lulus. Tiga putaran sebelumnya gagal hanya di tes batas 100 ms kilat-syntax saat CPU penuh","at":"2026-12-24T12:16:49Z"},"script/perf-tests.sh":{"outcome":"pass","result":"Maks: gulir 0,94 ms; ketik 4,30 ms; window penuh 8,89 ms; gulir hasil 10,04 ms; highlight 82,5 ms","at":"2026-12-24T12:16:49Z"}},"review":{"tree":"1edcfe8cbdf6b093a59e9c78265f6660ad3e811c","verdict":"pass","note":"Re-review 1/2 lanjut, tree akhir dikonfirmasi tanpa temuan; kurung Blade tercatat di Kandidat","files":["crates/kilat-app/src/search_colors.rs","crates/kilat-app/src/ui_shots.rs","crates/kilat-editor/src/backend.rs","crates/kilat-editor/src/highlighter.rs"],"at":"2026-12-24T12:16:49Z"}}
+  </pre></details>
+
+  - Durasi: dev 37m, review 15m, perbaikan 16m, re-review 7m; total 1j15m (terukur 4500s) — aktif ~333s, jeda 0s, tidak diketahui 4955s
 - [ ] **U-1. Upgrade `gpui-kit` + `gpui-pre` ke versi terbaru (ulangi tiap 4–6 minggu sebagai U-2, U-3, ...)**
   - Terjadwal (bukan bagian v1): per 2026-10-27 Kilat sudah memakai versi terbaru (`gpui-kit` 0.8.1 / `gpui-pre` 0.3.10). Jalankan `script/verify.sh` + `script/perf-tests.sh` + gambar uji `ui_shots` setelah upgrade (warna nomor baris dari T21 bergantung pada urutan render library dan hanya dijaga `ui_shots`)
   - AC: semua test hijau; benchmark tidak regresi > 20%; breaking change dicatat di log keputusan
@@ -348,10 +360,10 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-23 (dari T25 dan T26, Reviewer): Hasil pencarian dan warnanya tidak diperbarui saat file berubah, hilang di setiap ketikan, dan urutan filenya bisa berubah. Usul: cari ulang lewat watcher, tahan hasil lama, urutkan menurut path
 - 2026-12-23 (dari T25, Reviewer): Cmd+W di halaman pencarian menutup file aktif di daftar Terbuka yang sedang tidak tampil, bukan halamannya, seperti sebelum T25. Putuskan bersama user
 - 2026-12-23 (dari T25, Reviewer): Membuka hasil yang jauh di kanan (misalnya kolom 606) tidak menggulir editor ke samping: kursornya benar, tetapi di luar layar. Sudah ada sebelum T25
-- 2026-12-24 (dari T26, Reviewer): Prioritas tinggi, bug lama editor: sekitar sepertiga kurung kehilangan warna kedalamannya (AC T9), karena `combine_highlights` memilih sembarang antara warna token dan kurung. Usul: gabungkan di `KilatHighlighter`, seperti `overlay`
 - 2026-12-24 (dari T26, Reviewer): Kinerja: `kilat_syntax::brackets` kuadratik di file yang gagal diurai (JS 2 MB: 21 detik) dan menahan warna hasil lain; usul `HashSet`. Baris penuh token lambat di editor (SQL 70 ms per layar), karena GPUI membuat font per warna
 - 2026-12-24 (dari T27, Reviewer): Mengubah query lalu segera menekan Enter di kolom ganti bisa mengganti hasil query lama, karena pencarian barunya belum selesai. Perilaku lama, paling mungkin di file besar; belum diuji. Usul: tunggu pencarian selesai
 - 2026-12-24 (dari T29, Reviewer): Pemberitahuan, perilaku lama: gagal memuat ulang dari disk hanya masuk log, status file besar tidak dihitung ulang saat dimuat ulang, dan pesan gagal buka tetap tampil di file lain. Usul: tampilkan gagalnya, hapus pesan di `activate`
+- 2026-12-24 (dari T32): Prioritas tinggi, bug lama (T9): di Blade, `kilat_syntax::brackets` memasangkan satu `(` dengan setiap `)` sesudahnya di tingkat yang sama, misalnya dua `@include(...)` di dalam `@section('content')`. Satu kurung jadi punya 2–3 warna yang berebut, dan kedalaman kurung di antaranya ikut salah. 17 bahasa lain bersih; contoh Blade di `tests/fixtures` tidak memuat kasus ini. Usul: pasangkan dengan penutup terdekat
 
 ## Log keputusan
 
@@ -479,6 +491,10 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-24 (T31): Lima putaran T31 dan pengukuran Oktober dilakukan saat layar terkunci (footprint 67–73 MB, saat aktif 119–133 MB). Penandanya `CGSSessionScreenIsLocked` di `ioreg -n Root -d1 -a`, bukan `IOConsoleLocked`
 - 2026-12-24 (sesudah T31): Startup dengan layar aktif diukur ulang atas permintaan user: median 219 ms dari lima putaran yang ditetapkan di awal (198–333 ms), RSS 116–142 MB. Putaran 266 ms bertepatan dengan Spotlight yang sedang mengindeks
 - 2026-12-24 (sesudah T31): Label menu macOS memakai istilah tampilan baru ("Tutup File", "File Terbuka Berikut", "Cari File"), dipilih user. Nama aksi seperti `close_tab` dan `next_tab` tetap, karena dipakai di `keymap.toml` user
+- 2026-12-24 (T32): Token tidak memberi warna di tempat kurung berwarna, karena `combine_highlights` di `gpui-pre` memilih warna yang bertumpuk menurut hash, bukan urutan lapisan. Lapisan baru yang mewarnai teks harus dikecualikan dengan cara yang sama
+- 2026-12-24 (T32): Pustaka melebarkan dekorasi di teks yang diganti (Cmd+/, tempel, undo, muat ulang). Kilat menggeser letak kurungnya sendiri dan memasang ulang di frame yang sama; test geseran harus memuat penggantian, bukan hanya sisipan
+- 2026-12-24 (T32): Saat `gpui-kit` dinaikkan, jalankan `brackets_keep_their_own_colors` dan `edits_from_many_cursors_move_brackets`: keduanya menjaga letak kurung Kilat tetap sama dengan yang terpasang di pustaka
+- 2026-12-24 (T32): Kurung di teks pengganti berwarna token sampai dihitung ulang (minimal 120 ms), sama seperti kurung yang baru diketik. Kurung interpolasi di string PHP kini berwarna kedalaman, karena sejak T9 dihitung sebagai pasangan
 
 ## Perubahan
 
@@ -489,3 +505,4 @@ Diisi saat scope atau asumsi berubah. Format: tanggal, apa yang berubah, kenapa,
 - 2026-12-23: T22 mendapat AC4 (warna seleksi tema VS Code) dari Kandidat T21, disetujui user, karena baris aktif di tree memakai warna itu.
 - 2026-12-23: T23 mendapat AC6 (lebar sidebar, dari Log T20 dan T22) dan AC7 (Ke Baris menerima ketikan, dari Kandidat T22), disetujui user.
 - 2026-12-23: T25 mendapat AC5 (fokus yang hilang, dari Kandidat prioritas tinggi) dan satu putaran perbaikan di luar batas dua putaran, disetujui user. Blocker di re-review 2/2 dan dua bug lama punya penyebab yang sama: fokus tertinggal di elemen yang sudah tidak digambar.
+- 2026-12-24: T32 ditambahkan dari Kandidat prioritas tinggi (T26), disetujui user. Percobaan dengan salinan `combine_highlights` dan token contoh: 38–48% kurung salah warna di Rust, TypeScript, TSX, dan JavaScript, hanya kurung di dalam string di PHP, 0 di Go, dan hampir semuanya berganti saat digulir, karena pemenangnya mengikuti hash nomor gaya. Usul semula (menggabungkan seperti `overlay`) diganti: token tidak memberi warna di tempat kurung, seperti di dalam hasil pencarian (T27). Sesudah review, Kilat menggeser sendiri letak kurung saat teks diubah, karena pustaka melebarkan dekorasi di teks yang diganti (Cmd+/, tempel, muat ulang). Bug kurung di Blade yang ditemukan sekalian punya penyebab lain di `kilat-syntax`, di luar dua file yang disetujui, jadi masuk Kandidat.
