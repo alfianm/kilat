@@ -261,8 +261,8 @@ fn set_menus(cx: &mut App) {
             MenuItem::action("Simpan", Save),
             MenuItem::action("Simpan Semua", SaveAll),
             MenuItem::separator(),
-            MenuItem::action("Tutup Tab", CloseTab),
-            MenuItem::action("Buka Lagi Tab yang Ditutup", ReopenClosedTab),
+            MenuItem::action("Tutup File", CloseTab),
+            MenuItem::action("Buka Lagi File yang Ditutup", ReopenClosedTab),
         ]),
         Menu::new("Edit").items([
             MenuItem::action("Undo", Undo),
@@ -283,7 +283,7 @@ fn set_menus(cx: &mut App) {
         ]),
         Menu::new("View").items([
             MenuItem::action("Sidebar", ToggleSidebar),
-            MenuItem::action("Quick Open", QuickOpenFile),
+            MenuItem::action("Cari File", QuickOpenFile),
             MenuItem::separator(),
             MenuItem::action("Perbesar", ZoomIn),
             MenuItem::action("Perkecil", ZoomOut),
@@ -293,8 +293,8 @@ fn set_menus(cx: &mut App) {
         ]),
         Menu::new("Go").items([
             MenuItem::action("Ke Baris…", GoToLine),
-            MenuItem::action("Tab Berikut", NextTab),
-            MenuItem::action("Tab Sebelumnya", PreviousTab),
+            MenuItem::action("File Terbuka Berikut", NextTab),
+            MenuItem::action("File Terbuka Sebelumnya", PreviousTab),
         ]),
     ]);
 }

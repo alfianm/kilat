@@ -104,9 +104,9 @@ startup median 187 dan 212 ms dari dua kali lima putaran, RSS 125–129 MB (phys
 `Kilat.app` 28,3 MB. Pembukaan pertama di tiap putaran 197–225 ms, kecuali 816 ms (binary yang baru
 dibuat), 1.144 ms (setelah jeda empat jam), dan 665 ms (penyebabnya tidak diketahui).
 
-Dengan layar aktif, median empat putaran 1.894, 744, 510, dan 206 ms; pengukuran waktu itu dihentikan
-di putaran pertama yang di bawah 300 ms. Penyebab lambatnya belum diketahui. Versi Oktober, dibuka
-bergantian saat itu, tidak lebih cepat. RSS 115–121 MB (phys_footprint 119–133 MB).
+Dengan layar aktif: startup median 219 ms dari lima putaran (198–333 ms), RSS 116–142 MB
+(phys_footprint 135–144 MB). Empat putaran sebelumnya di hari yang sama 1.894, 744, 510, dan 206 ms;
+versi Oktober, dibuka bergantian saat itu, tidak lebih cepat.
 
 Headless: parse + highlight 10.000 baris 91 ms, buka file 10.000 baris sampai ter-highlight 89 ms.
 Frame terlama: scroll 1,3 ms, mengetik di window penuh 13,4 ms, menggulir 10.000 hasil pencarian

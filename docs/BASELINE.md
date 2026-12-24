@@ -31,3 +31,8 @@ Ditulis otomatis oleh `script/measure.sh` (release build, macOS arm64).
 | 2026-12-24 17:14 | 41e91ad+dirty | 216 | 216 | 226 | 128.5 | 73.0 | 28.4 | 28.3 | 3 | T31 tree akhir, layar terkunci, putaran 3 dari 5 |
 | 2026-12-24 17:14 | 41e91ad+dirty | 209 | 225 | 222 | 128.5 | 73.0 | 28.4 | 28.3 | 3 | T31 tree akhir, layar terkunci, putaran 4 dari 5 |
 | 2026-12-24 17:14 | 41e91ad+dirty | 212 | 221 | 224 | 128.5 | 73.0 | 28.4 | 28.3 | 3 | T31 tree akhir, layar terkunci, putaran 5 dari 5 |
+| 2026-12-24 17:26 | ba193b5 | 333 | 548 | 375 | 120.7 | 144.0 | 28.4 | 28.3 | 3 | T31, layar aktif, putaran 1 dari 5, jumlahnya ditetapkan sebelum mengukur; median kelimanya 219 ms. CPU menganggur selama diukur 24–81% |
+| 2026-12-24 17:26 | ba193b5+dirty | 219 | 219 | 230 | 129.3 | 143.0 | 28.4 | 28.3 | 3 | T31, layar aktif, putaran 2 dari 5; CPU menganggur 42–87% |
+| 2026-12-24 17:26 | ba193b5+dirty | 198 | 198 | 210 | 141.6 | 142.0 | 28.4 | 28.3 | 3 | T31, layar aktif, putaran 3 dari 5; CPU menganggur 58–90% |
+| 2026-12-24 17:27 | ba193b5+dirty | 204 | 230 | 218 | 141.7 | 143.0 | 28.4 | 28.3 | 3 | T31, layar aktif, putaran 4 dari 5; CPU menganggur 58–89% |
+| 2026-12-24 17:27 | ba193b5+dirty | 266 | 963 | 290 | 115.9 | 135.0 | 28.4 | 28.3 | 3 | T31, layar aktif, putaran 5 dari 5; CPU menganggur 31–53%, Spotlight sedang mengindeks |
