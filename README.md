@@ -57,13 +57,13 @@ Hapus: `rm -rf /Applications/Kilat.app` (config dan log di bawah tidak ikut terh
 
 ```sh
 target/release/kilat path/ke/project [file ...]
-open -a Kilat file.rs                 # file → tab di window yang terbuka
+open -a Kilat file.rs                 # file → dibuka di window yang sudah ada
 open -a Kilat path/ke/project         # folder → window baru
 ```
 
 Dari Finder: klik kanan file → Open With → Kilat (atau double-click kalau Kilat dijadikan
 default lewat Get Info → "Open with" → "Change All…"), atau seret folder ke ikon Kilat di Dock.
-Tanpa argumen, window kosong terbuka; Cmd+O memilih file dan/atau folder.
+Tanpa argumen, halaman awal terbuka; tombolnya sama dengan Cmd+O, yang memilih file dan/atau folder.
 
 - Config: `~/Library/Application Support/Kilat/` (`settings.toml`, `keymap.toml`, `drafts/`,
   `themes/<nama>.toml` atau tema VS Code `themes/<nama>.json`). Dibuat otomatis dari default saat pertama jalan; `settings.toml`
@@ -76,9 +76,9 @@ Tanpa argumen, window kosong terbuka; Cmd+O memilih file dan/atau folder.
 | Aksi | Tombol | Aksi | Tombol |
 | --- | --- | --- | --- |
 | Quick open | Cmd+P | Find / replace | Cmd+F / Cmd+Option+F |
-| Find in project | Cmd+Shift+F | Toggle sidebar | Cmd+B / ikon di title bar |
+| Find in project | Cmd+Shift+F | Toggle sidebar | Cmd+B / tombol di baris atas |
 | File baru / buka file/folder | Cmd+N / Cmd+O | Simpan / simpan semua | Cmd+S / Cmd+Option+S |
-| Tutup tab / buka lagi | Cmd+W / Cmd+Shift+T | Tab berikut / sebelumnya | Cmd+Option+→ / ← |
+| Tutup file / buka lagi | Cmd+W / Cmd+Shift+T | File terbuka berikut / sebelumnya | Cmd+Option+→ / ← |
 | Ke baris | Cmd+G | Pilih kemunculan berikut | Cmd+D |
 | Tambah kursor | Option+klik | Toggle komentar | Cmd+/ |
 | Duplikat baris | Cmd+Shift+D | Pindah baris | Option+↑ / ↓ |
@@ -89,7 +89,7 @@ Tanpa argumen, window kosong terbuka; Cmd+O memilih file dan/atau folder.
 
 ```sh
 script/measure.sh                                   # build release + 3 run: startup, RAM, ukuran → docs/BASELINE.md
-script/measure.sh --no-build --note "catatan" DIR FILE1 FILE2 FILE3   # metrik "1 project, 3 tab"
+script/measure.sh --no-build --note "catatan" DIR FILE1 FILE2 FILE3   # metrik "1 project, 3 file terbuka"
 script/perf-tests.sh                                # headless: highlight, scroll, ketik, buka+highlight → docs/BASELINE_SCROLL.md
 script/scroll-bench.sh                              # scroll di app sungguhan (butuh layar aktif)
 ```
@@ -99,16 +99,25 @@ app idle 3 detik, mengambil RSS (`ps`) dan phys_footprint (`footprint`), menguku
 dan `Kilat.app`, lalu menambah satu baris ke `docs/BASELINE.md`. Fixture dibuat ulang dengan
 `python3 script/gen-fixtures.py` (±200 file campuran + 1 file Rust 10.000 baris).
 
-Hasil terakhir (MacBook arm64, layar terkunci saat diukur): startup median 183 ms, RSS 108–127 MB
-dengan 3 tab (phys_footprint 68–70 MB), `Kilat.app` 27,9 MB, parse + highlight 10.000 baris 74 ms,
-buka file 10.000 baris sampai ter-highlight 83 ms, frame scroll terlama 1,0 ms, latensi ketik
-terlama 4,4 ms.
+Hasil terakhir (2026-12-24, MacBook Air M1 8 GB, 3 file terbuka, layar terkunci dan CPU senggang):
+startup median 187 dan 212 ms dari dua kali lima putaran, RSS 125–129 MB (phys_footprint 67–73 MB),
+`Kilat.app` 28,3 MB. Pembukaan pertama di tiap putaran 197–225 ms, kecuali 816 ms (binary yang baru
+dibuat), 1.144 ms (setelah jeda empat jam), dan 665 ms (penyebabnya tidak diketahui).
+
+Dengan layar aktif, median empat putaran 1.894, 744, 510, dan 206 ms; pengukuran waktu itu dihentikan
+di putaran pertama yang di bawah 300 ms. Penyebab lambatnya belum diketahui. Versi Oktober, dibuka
+bergantian saat itu, tidak lebih cepat. RSS 115–121 MB (phys_footprint 119–133 MB).
+
+Headless: parse + highlight 10.000 baris 91 ms, buka file 10.000 baris sampai ter-highlight 89 ms.
+Frame terlama: scroll 1,3 ms, mengetik di window penuh 13,4 ms, menggulir 10.000 hasil pencarian
+15,2 ms (tiap frame diambil dari yang tercepat di antara tiga ulangan). Saat CPU laptop melambat
+sekitar setengahnya, menggulir hasil terukur 20,4 ms.
 
 ## Struktur crate
 
 | Crate | Isi |
 | --- | --- |
-| `kilat-app` | binary `kilat`: window, sidebar (file tree / cari), tab, find bar, quick open, keymap, tema, watcher, logging |
+| `kilat-app` | binary `kilat`: window, baris atas, sidebar (daftar Terbuka dan file tree), halaman Cari di project, find bar, palet Cari file, keymap, tema, watcher, logging |
 | `kilat-config` | `settings.toml`, `keymap.toml`, lokasi config, tulis atomik, draft autosave |
 | `kilat-workspace` | model workspace, file tree lazy (menghormati `.gitignore`), operasi file, watcher FSEvents, index quick open |
 | `kilat-editor` | trait `EditorBackend` di atas `CodeEditor` gpui-component, highlighter kilat-syntax, operasi edit baris, muat/simpan file |
@@ -120,19 +129,19 @@ terlama 4,4 ms.
 
 | Fitur | Status |
 | --- | --- |
-| Window, sidebar (Cmd+B), status bar, log startup | ✅ T1 |
+| Window, sidebar (Cmd+B), log startup | ✅ T1 |
 | `settings.toml` / `keymap.toml` dengan default, validasi, `schema_version` | ✅ T2 |
 | File tree lazy, `.gitignore` (redup 50%), symlink keluar root tidak diikuti | ✅ T3 |
 | Aksi file tree: baru, folder, ganti nama, Trash, tampilkan di Finder | ✅ T3b |
 | Highlight tree-sitter 18 bahasa + injection (Blade, Vue, Markdown, HTML, PHP) | ✅ T4, T8 |
 | Editor `CodeEditor` + file besar read-only + tolak non-UTF-8 | ✅ T5 |
-| Tab preview/permanen, dirty, tutup/buka lagi | ✅ T6 |
+| Daftar Terbuka di sidebar: preview/permanen, tanda belum disimpan, tutup/buka lagi | ✅ T6, T24 |
 | Edit, save atomik, undo/redo, draft autosave (hot exit) | ✅ T7 |
 | Bracket pair colorization, tema TOML Kilat Dark, hot-reload settings | ✅ T9 |
-| Find in file + replace (regex, case) | ✅ T10 |
-| File watcher: reload otomatis, banner konflik | ✅ T11 |
-| Quick open fuzzy (Cmd+P) | ✅ T12 |
-| Find in project streaming (Cmd+Shift+F) | ✅ T13 |
+| Find in file + replace di baris atas (regex, case) | ✅ T10, T27 |
+| File watcher: reload otomatis, pemberitahuan konflik di bawah kode | ✅ T11, T29 |
+| Palet Cari file (Cmd+P): fuzzy, "Terakhir dibuka", `:baris` | ✅ T12, T28 |
+| Halaman Cari di project (Cmd+Shift+F): streaming, warna sintaks | ✅ T13, T25, T26 |
 | Multi-cursor (Cmd+D, Option+klik), komentar, duplikat/pindah baris, auto-indent | ✅ T14 |
 | Sisa keybinding (Cmd+O, Cmd+G, zoom, Cmd+,), menu bar | ✅ T14b |
 | Packaging `Kilat.app` + verifikasi metrik | ✅ T15 |
@@ -140,7 +149,8 @@ terlama 4,4 ms.
 | Scroll diukur di app sungguhan dengan layar aktif | ⏳ T5b |
 | Importer tema VS Code (`themes/<nama>.json`) | ✅ T16 |
 | Buka file/folder dari Finder, `open -a Kilat`, Cmd+O untuk file | ✅ T17 |
-| Tombol buka/tutup sidebar di title bar | ✅ T18 |
+| Baris atas: tombol sidebar, nama file, posisi kursor, bahasa | ✅ T18, T23 |
+| Halaman awal tanpa folder dan tanpa file terbuka | ✅ T30 |
 
 Di luar scope v1: LSP, terminal, git panel, AI, extension, formatter (lihat PRD).
 

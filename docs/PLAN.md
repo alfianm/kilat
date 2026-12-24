@@ -3,7 +3,7 @@
 > Sumber kebenaran untuk pekerjaan ini. Baca seluruhnya sebelum mengerjakan task apa pun. Update di iterasi yang sama saat ada keputusan atau perubahan.
 
 Status: disetujui (2026-12-23)
-Keterangan: rencana T20–T31 disetujui user, dikerjakan satu task lalu berhenti untuk diperiksa. v1 (T1–T19) selesai dibangun; menunggu G2 (pemakaian harian) dan T5b (ukur scroll di layar aktif)
+Keterangan: v1 (T1–T19) dan tampilan baru (T20–T31) selesai dibangun; menunggu G2 (pemakaian harian) dan T5b (ukur scroll di layar aktif)
 Terakhir diupdate: 2026-12-24
 
 ## Goal
@@ -308,12 +308,17 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 17m, review 10m, perbaikan 14m, re-review 11m; total 52m (terukur 3120s) — aktif ~1762s, jeda 0s, tidak diketahui 3101s
-- [ ] **T31. Penutup: ukuran kode bawaan, pengukuran ulang, dokumentasi** (S)
+- [x] **T31. Penutup: ukuran kode bawaan, pengukuran ulang, dokumentasi** (S)
   - AC1: config baru memakai `font_size = 14.0`; `settings.toml` yang sudah ada tidak diubah
   - AC2: startup < 300 ms, RSS < 150 MB, frame < 16 ms, dan `Kilat.app` < 30 MB, dicatat di `docs/BASELINE.md`
   - AC3: tata letak di PRD serta README (title bar, tab) sesuai tampilan baru; kode tampilan lama yang tidak terpakai sudah hilang
   - Verifikasi: dasar + perf
   - Depends on: T24, T26, T27, T28, T29, T30
+  <details><summary>4 verifikasi lulus · review lulus · 14 file</summary><pre>
+  - Bukti: {"head":"41e91ad9c39fc7b109c01e8c9d1800fb63538619","checks":{"script/verify.sh":{"outcome":"pass","result":"VERIFY OK: fmt, clippy, 250 test, build release pada tree 21379f5. Sesudahnya hanya README, BASELINE, dan BASELINE_SCROLL yang berubah","at":"2026-12-24T10:23:18Z"},"cargo test -p kilat-app -- --ignored ui_shots":{"outcome":"pass","result":"20 dari 23 gambar sama persis dengan sebelum dua warna dihapus; 3 gambar cari-* hanya beda urutan file hasil","at":"2026-12-24T10:23:18Z"},"script/perf-tests.sh":{"outcome":"pass","result":"12:39 lulus: highlight 91 ms, frame terlama 15,2 ms (batas 16). Putaran 12:38 gagal (20,4 ms) saat CPU melambat; keduanya dicatat di BASELINE_SCROLL.md","at":"2026-12-24T10:23:18Z"},"script/measure.sh":{"outcome":"pass","result":"5 putaran ditetapkan di awal, layar terkunci seperti Oktober: median 187 ms, RSS 129 MB, app 28,3 MB. Layar aktif: 1 dari 4 putaran di bawah 300 ms","at":"2026-12-24T10:23:18Z"}},"review":{"tree":"03a719e9499673f2ec5d2bcd0bcb98ff28ffec41","verdict":"pass","note":"Re-review 1: blocker bukti startup (skrip berhenti di putaran lulus), dijawab dengan 5 putaran yang ditetapkan di awal. Re-review 2 oleh reviewer baru pada tree f2a55ab: lanjut, AC2 terpenuhi dengan catatan; sesudahnya hanya kalimat README dan BASELINE sesuai permintaannya","files":["README.md","crates/kilat-app/src/assets.rs","crates/kilat-app/src/editor_pane.rs","crates/kilat-app/src/editor_pane/empty_page.rs","crates/kilat-app/src/find_bar.rs","crates/kilat-app/src/root.rs","crates/kilat-app/src/theme.rs","crates/kilat-app/src/ui_shots.rs","crates/kilat-config/src/settings.rs","crates/kilat-editor/src/file.rs","docs/BASELINE.md","docs/BASELINE_SCROLL.md","docs/PRD.md","docs/TECHNICAL_DESIGN.md"],"at":"2026-12-24T10:23:19Z"}}
+  </pre></details>
+
+  - Durasi: dev 28m, review 11m, perbaikan 37m, re-review 8m; total 1j24m (terukur 5040s) — aktif ~654s, jeda 0s, tidak diketahui 18085s
 - [ ] **U-1. Upgrade `gpui-kit` + `gpui-pre` ke versi terbaru (ulangi tiap 4–6 minggu sebagai U-2, U-3, ...)**
   - Terjadwal (bukan bagian v1): per 2026-10-27 Kilat sudah memakai versi terbaru (`gpui-kit` 0.8.1 / `gpui-pre` 0.3.10). Jalankan `script/verify.sh` + `script/perf-tests.sh` + gambar uji `ui_shots` setelah upgrade (warna nomor baris dari T21 bergantung pada urutan render library dan hanya dijaga `ui_shots`)
   - AC: semua test hijau; benchmark tidak regresi > 20%; breaking change dicatat di log keputusan
@@ -332,17 +337,17 @@ Gagal tanpa perubahan kode terkait, lalu lulus saat dijalankan ulang sendirian. 
 
 Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 
-- 2026-12-23 (dari perencanaan T20 dan T20, Reviewer): Perawatan: `editor.line_height` di `settings.toml` dibaca tetapi tidak berpengaruh, dependency `tracing` di `kilat-syntax` tidak dipakai, dan Log keputusan T1–T19 perlu dipadatkan (dokumen ini lewat 300 baris)
+- 2026-12-23 (dari perencanaan T20, T20, dan T31, Reviewer): Perawatan: dependency `tracing` di `kilat-syntax` dan `EditorBackend::set_language` tidak dipakai; bench scroll masih 13 px; menu macOS masih menyebut "tab"; dokumen lama tidak cocok dengan kode (gpui-kit 0.7 di TECHNICAL_DESIGN, "10 warna" dan index sekali bangun di PRD); Log keputusan T1–T19 perlu dipadatkan (dokumen ini lewat 300 baris)
+- 2026-12-24 (dari perencanaan T20 dan T31, Reviewer): Pengaturan, bug lama: `font_size` yang diubah saat Kilat terbuka tidak diikuti Cmd+0 dan Cmd+= sampai Kilat dibuka ulang, dan `editor.line_height` dibaca tetapi tidak berpengaruh. Usul: perbarui `base_font_size` di `reload_settings`
 - 2026-12-23 (dari T20, Reviewer): Reviewer T20: urutan tab saat membuka beberapa file sekaligus (argumen CLI, Finder, Cmd+O) mengikuti urutan selesai dimuat, bukan urutan yang diminta. Relevan untuk daftar Terbuka di T24
-- 2026-12-23 (dari T20 dan T21, Reviewer): Batas waktu di `kilat-syntax/tests/perf.rs` dan `external_change_is_reported_quickly` gagal saat mesin sibuk. Usul: periksa hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
+- 2026-12-23 (dari T20, T21, dan T31, Reviewer): Pengukuran waktu: startup saat layar aktif 206–1.894 ms, penyebabnya belum diketahui, dan versi Oktober tidak lebih cepat; ukur ulang bersama T5b saat user di depan laptop. Batas waktu di `kilat-syntax/tests/perf.rs` dan `external_change_is_reported_quickly` gagal saat mesin sibuk; usul: periksa hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
 - 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: `guide` jatuh ke `border` (One Dark Pro 1,13:1), dan tema terang tanpa `editor.foreground` mendapat #D4D4D4. Usul: `tree.indentGuidesStroke`, bawaan menurut `type`, `tokenColors` tanpa scope
-- 2026-12-23 (dari T23, T25, dan T30, Reviewer): Ketikan hilang karena fokusnya di window, bug lama: setelah klik area kosong baris atas, di file yang dibuka setelah semua file ditutup dengan find bar tampil (sejak T30 juga lewat tombol "Buka lagi file yang ditutup"), dan sesudah berpindah file dari kode selama find bar tampil. Usul: kembalikan fokus ke editor
+- 2026-12-23 (dari T23, T25, dan T30, Reviewer): Ketikan hilang atau salah tempat, bug lama. Huruf yang diketik sebelum file pilihan palet tampil masuk ke file lama (0–81 ms di log app). Fokus tertinggal di window: setelah klik area kosong baris atas, di file yang dibuka setelah semua file ditutup dengan find bar tampil (sejak T30 juga lewat tombol "Buka lagi file yang ditutup"), dan sesudah berpindah file dari kode selama find bar tampil. Usul: kembalikan fokus ke editor
 - 2026-12-23 (dari T23 dan T30, Reviewer): Klik berulang: penjaga klik ganda baris atas juga menahan klik sah di tombol yang sama dalam 0,5 detik (posisi, Esc, posisi lagi), sedangkan Cmd+O atau tombol buka folder yang ditekan dua kali pelan membuka dua dialog. Usul: tahan hanya tekanan yang mendarat di tempat lain; satu dialog buka pada satu waktu
 - 2026-12-23 (dari T24 dan T30, Reviewer): Sidebar: saat disembunyikan, 5 px di tepi kiri masih bisa ditarik dan mengubah lebarnya; garis pembatas 1 px memutus baris aktif dari halaman kode, tidak ada di mockup (usul `with_handle_appearance`); folder pada nama kembar dibatasi separuh baris walaupun masih ada ruang, dan di sidebar 160 px hampir hilang (usul: batas separuh hanya kalau keduanya tidak muat)
 - 2026-12-23 (dari T25 dan T26, Reviewer): Hasil pencarian dan warnanya tidak diperbarui saat file berubah, hilang di setiap ketikan, dan urutan filenya bisa berubah. Usul: cari ulang lewat watcher, tahan hasil lama, urutkan menurut path
 - 2026-12-23 (dari T25, Reviewer): Cmd+W di halaman pencarian menutup file aktif di daftar Terbuka yang sedang tidak tampil, bukan halamannya, seperti sebelum T25. Putuskan bersama user
 - 2026-12-23 (dari T25, Reviewer): Membuka hasil yang jauh di kanan (misalnya kolom 606) tidak menggulir editor ke samping: kursornya benar, tetapi di luar layar. Sudah ada sebelum T25
-- 2026-12-23 (dari T25, Reviewer): Palet Cari file: huruf yang diketik sebelum file pilihan tampil masuk ke file lama (0–81 ms di log app; sebelum T25 hurufnya hilang)
 - 2026-12-24 (dari T26, Reviewer): Prioritas tinggi, bug lama editor: sekitar sepertiga kurung kehilangan warna kedalamannya (AC T9), karena `combine_highlights` memilih sembarang antara warna token dan kurung. Usul: gabungkan di `KilatHighlighter`, seperti `overlay`
 - 2026-12-24 (dari T26, Reviewer): Kinerja: `kilat_syntax::brackets` kuadratik di file yang gagal diurai (JS 2 MB: 21 detik) dan menahan warna hasil lain; usul `HashSet`. Baris penuh token lambat di editor (SQL 70 ms per layar), karena GPUI membuat font per warna
 - 2026-12-24 (dari T27, Reviewer): Mengubah query lalu segera menekan Enter di kolom ganti bisa mengganti hasil query lama, karena pencarian barunya belum selesai. Perilaku lama, paling mungkin di file besar; belum diuji. Usul: tunggu pencarian selesai
@@ -466,6 +471,12 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-24 (T30): Halaman kosong tidak menampilkan teks selama file dimuat, supaya tidak berkedip saat Kilat dibuka dengan file. `PaneConfig.has_folder` membedakan kedua halamannya
 - 2026-12-24 (T30): Ada tidaknya file yang bisa dibuka lagi diperiksa saat file ditutup, dibuka lagi, atau disk berubah, bukan saat menggambar: disk jaringan yang putus bisa menahan setiap frame
 - 2026-12-24 (T30): Petir digambar dari SVG satu warna di `assets.rs`, sebentuk dengan ikon aplikasi di `script/make-icon.py`. Kalau bentuknya diubah, ubah di kedua tempat itu
+- 2026-12-24 (T31): Ukuran huruf bawaan 14 hanya untuk config baru; `settings.toml` yang sudah ada menyimpan ukurannya sendiri. File tanpa `font_size`, atau yang rusak, ikut bawaan baru
+- 2026-12-24 (T31): Warna `tab_*`, `title_bar*`, `list_*`, `sidebar_foreground`, `sidebar_border`, `danger`, dan `warning` pustaka tidak diatur lagi di `theme.rs` karena tidak ada yang membacanya. Atur lagi kalau memakai komponen yang membacanya
+- 2026-12-24 (T31): Gambar uji `cari-*` bisa berbeda antar-putaran karena urutan file hasil pencarian tidak tetap; bandingkan gambar lain untuk mencari perubahan tampilan
+- 2026-12-24 (T31): MacBook tanpa kipas melambat sesudah beban lama: uji dulu kecepatan CPU (parse big.rs normal 74 ms) sebelum `perf-tests.sh`. Saat panas gulir hasil 20 ms, normal 10–15 ms
+- 2026-12-24 (T31): Startup saat layar aktif 206–1.894 ms dan penyebabnya belum diketahui; versi Oktober saat itu tidak lebih cepat. Tetapkan jumlah putaran sebelum mengukur, catat semuanya, dan jalankan versi lama bergantian
+- 2026-12-24 (T31): Lima putaran T31 dan pengukuran Oktober dilakukan saat layar terkunci (footprint 67–73 MB, saat aktif 119–133 MB). Penandanya `CGSSessionScreenIsLocked` di `ioreg -n Root -d1 -a`, bukan `IOConsoleLocked`
 
 ## Perubahan
 

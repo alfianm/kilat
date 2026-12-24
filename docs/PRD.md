@@ -18,7 +18,7 @@ Dokumen pendukung: Technical Design (arsitektur, stack, ADR, lampiran teknis) ·
 
 Rekomendasi: pakai Zed sebagai daily driver selama Kilat dibangun. Zed jadi benchmark performa sekaligus referensi kode (source-nya terbuka, Apache/GPL).
 
-**Scope yang direkomendasikan.** MVP "reader-first editor" dalam 8 minggu part-time: file tree, tab, editor dengan tree-sitter highlighting + bracket pair colorization, find in file, save. LSP, terminal, git, dan extension berada di luar v1.
+**Scope yang direkomendasikan.** MVP "reader-first editor" dalam 8 minggu part-time: file tree, beberapa file terbuka, editor dengan tree-sitter highlighting + bracket pair colorization, find in file, save. LSP, terminal, git, dan extension berada di luar v1.
 
 Satu klarifikasi istilah: "warna seperti beautify extension" saya baca sebagai **syntax highlighting + bracket pair colorization** (warna token dan kurung berpasangan). Kalau yang dimaksud juga *formatter* (merapikan indentasi seperti extension Beautify/Prettier), itu masuk v1.1 lewat external formatter, lihat bagian Scope.
 
@@ -33,7 +33,7 @@ Tujuan v1: Kilat bisa dipakai sebagai editor utama untuk membuka dan mengedit pr
 | Metrik | Target | Cara ukur |
 | --- | --- | --- |
 | Hari berturut-turut Kilat jadi editor utama | 10 hari kerja tanpa balik ke VS Code untuk edit biasa | Catatan manual |
-| RAM idle, 1 project terbuka, 3 tab | < 150 MB | Activity Monitor, Real Memory |
+| RAM idle, 1 project dan 3 file terbuka | < 150 MB | Activity Monitor, Real Memory |
 | Cold start sampai editor bisa diketik | < 300 ms | `time` + log timestamp internal |
 | Buka file 10.000 baris, highlight tampil penuh | < 100 ms | Log timestamp internal |
 | Input latency ketik satu karakter | < 16 ms (1 frame) | Log timestamp internal |
@@ -44,7 +44,7 @@ Tujuan v1: Kilat bisa dipakai sebagai editor utama untuk membuka dan mengedit pr
 **Termasuk (v1)**
 
 - Buka folder sebagai workspace; file tree menghormati `.gitignore`
-- Tab editor multi-file, unsaved indicator, close/reopen tab
+- Beberapa file terbuka sekaligus, unsaved indicator, close/reopen file
 - Syntax highlighting via tree-sitter untuk: PHP, Blade, JavaScript, TypeScript, TSX, Vue, HTML, CSS, JSON, YAML, TOML, Markdown, Rust, Go, Python, SQL, Shell, Dockerfile
 - Bracket pair colorization (3 warna bergilir) + highlight pasangan kurung di kursor
 - Editing dasar: multi-cursor sederhana (Cmd+D), undo/redo, auto-indent, comment toggle, duplicate line, move line
@@ -68,20 +68,20 @@ Tujuan v1: Kilat bisa dipakai sebagai editor utama untuk membuka dan mengedit pr
 
 - Tidak ada proses background selain main process; semua parsing tree-sitter jalan di thread pool internal, bukan subprocess.
 - Tidak ada network call sama sekali di v1 (tidak ada telemetry, tidak ada update checker). Ini juga menyederhanakan review keamanan kalau dipakai di lingkungan kantor.
-- File > 5 MB dibuka dalam mode read-only tanpa highlighting, dengan banner peringatan.
+- File > 5 MB dibuka dalam mode read-only tanpa highlighting, dengan pemberitahuan di bawah kode.
 - Encoding: UTF-8 saja di v1; file non-UTF-8 ditolak dengan pesan jelas.
 - Crash tidak boleh menghilangkan perubahan yang belum disimpan: autosave draft ke `~/Library/Application Support/Kilat/drafts/` tiap 5 detik setelah perubahan terakhir.
 - Semua path dari file tree dinormalisasi; tidak ada eksekusi perintah shell dari konten file (mencegah command injection lewat nama file).
 
 ## Spesifikasi fitur & UX
 
-Layout v1 sengaja mirip VS Code supaya tidak ada biaya belajar: sidebar file tree di kiri (bisa disembunyikan, Cmd+B), tab bar di atas, editor di tengah, status bar tipis di bawah. Tidak ada activity bar, panel bawah, atau minimap di v1.
+Navigasi ada di satu kolom kiri (bisa disembunyikan, Cmd+B): nama folder, Cari file, Cari di project, daftar file terbuka, lalu file tree. Ruang di kanannya untuk kode, dengan satu baris atas berisi nama file, folder, posisi kursor, dan bahasa. Keybinding tetap mengikuti VS Code supaya biaya belajarnya kecil. Tidak ada title bar, tab bar, status bar, activity bar, panel bawah, atau minimap di v1. Tata letak ini menggantikan rencana awal yang meniru VS Code (2026-12-23, alasannya di keputusan arsitektur 6 di PLAN.md).
 
 **File tree**
 
 - Lazy load per folder; folder dibuka saat diklik, bukan saat workspace dibuka. Ini kunci startup cepat di project dengan `node_modules` atau `vendor`.
 - Menghormati `.gitignore` lewat crate `ignore`; entri yang di-ignore tetap tampak dengan opacity 50%, tidak disembunyikan.
-- Klik tunggal = preview tab (italic, diganti oleh preview berikutnya); klik ganda = tab permanen. Sama dengan perilaku VS Code.
+- Klik tunggal = preview (nama miring di daftar file terbuka, diganti oleh preview berikutnya); klik ganda = permanen. Sama dengan perilaku VS Code.
 - Aksi minimal: new file, new folder, rename, delete (ke Trash, bukan hapus permanen), reveal in Finder.
 
 **Editor**
@@ -126,8 +126,8 @@ Layout v1 sengaja mirip VS Code supaya tidak ada biaya belajar: sidebar file tre
 
 **Search**
 
-- Find in file: panel kecil di atas editor, live highlight semua hasil, Enter/Shift+Enter untuk navigasi, toggle regex dan case-sensitive. Replace one/all.
-- Find in project: pakai crate `grep-searcher` + `ignore` (mesin ripgrep) di background thread; hasil di-stream ke panel hasil, dikelompokkan per file, klik membuka file di baris tepat.
+- Find in file: kolom cari dan ganti di baris atas, live highlight semua hasil, Enter/Shift+Enter untuk navigasi, toggle regex dan case-sensitive. Replace one/all.
+- Find in project: pakai crate `grep-searcher` + `ignore` (mesin ripgrep) di background thread; hasil di-stream ke satu halaman di tempat kode, dikelompokkan per file, klik membuka file di baris tepat.
 - Quick open (Cmd+P): index nama file dibangun sekali saat workspace dibuka (background), fuzzy match pakai `nucleo`.
 
 **Keybinding**
@@ -184,8 +184,8 @@ Total v1: sekitar 90–110 jam kerja efektif, atau 8–10 minggu pada 10–12 ja
 | Toggle sidebar | Cmd+B |
 | New file / Open folder | Cmd+N / Cmd+O |
 | Save / Save all | Cmd+S / Cmd+Option+S |
-| Close tab / Reopen closed tab | Cmd+W / Cmd+Shift+T |
-| Next / previous tab | Cmd+Option+→ / ← |
+| Close file / Reopen closed file | Cmd+W / Cmd+Shift+T |
+| Next / previous open file | Cmd+Option+→ / ← |
 | Go to line | Cmd+G |
 | Select next occurrence | Cmd+D |
 | Add cursor | Option+klik |

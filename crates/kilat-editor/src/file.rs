@@ -40,7 +40,7 @@ pub struct LoadedFile {
     pub language: LanguageId,
     pub disk_mtime: Option<SystemTime>,
     /// Lebih besar dari `max_highlight_bytes`: dibuka read-only tanpa
-    /// highlighting, dengan banner peringatan.
+    /// highlighting, dengan pemberitahuan di bawah kode.
     pub large: bool,
 }
 

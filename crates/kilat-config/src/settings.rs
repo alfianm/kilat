@@ -11,7 +11,7 @@ schema_version = 1
 [editor]
 # Dipakai kalau terpasang; kalau tidak, jatuh ke "Menlo".
 font_family = "JetBrains Mono"
-font_size = 13.0
+font_size = 14.0
 line_height = 1.5
 tab_size = 4
 insert_spaces = true
@@ -82,7 +82,7 @@ impl Default for EditorSettings {
     fn default() -> Self {
         Self {
             font_family: DEFAULT_FONT_FAMILY.to_string(),
-            font_size: 13.0,
+            font_size: 14.0,
             line_height: 1.5,
             tab_size: 4,
             insert_spaces: true,
@@ -209,6 +209,7 @@ mod tests {
         let loaded = Settings::load(&dir);
         assert_eq!(loaded.status, LoadStatus::Created);
         assert_eq!(loaded.value, Settings::default());
+        assert_eq!(loaded.value.editor.font_size, 14.0);
         let written = fs::read_to_string(dir.settings_path()).unwrap();
         assert_eq!(written, DEFAULT_SETTINGS_TOML);
 
@@ -217,6 +218,17 @@ mod tests {
         assert_eq!(again.status, LoadStatus::Loaded);
         assert_eq!(again.value, Settings::default());
         assert!(again.warnings.is_empty());
+    }
+
+    #[test]
+    fn existing_file_keeps_its_font_size() {
+        let (_tmp, dir) = temp_dir();
+        fs::create_dir_all(dir.root()).unwrap();
+        let existing = DEFAULT_SETTINGS_TOML.replace("font_size = 14.0", "font_size = 13.0");
+        assert_ne!(existing, DEFAULT_SETTINGS_TOML);
+        fs::write(dir.settings_path(), &existing).unwrap();
+        assert_eq!(Settings::load(&dir).value.editor.font_size, 13.0);
+        assert_eq!(fs::read_to_string(dir.settings_path()).unwrap(), existing);
     }
 
     #[test]

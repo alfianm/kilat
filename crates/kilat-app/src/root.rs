@@ -1727,11 +1727,11 @@ mod tests {
             })
         };
         vcx.simulate_keystrokes("cmd-=");
-        assert_eq!(size(vcx), 14.);
+        assert_eq!(size(vcx), 15.);
         vcx.simulate_keystrokes("cmd-- cmd--");
-        assert_eq!(size(vcx), 12.);
-        vcx.simulate_keystrokes("cmd-0");
         assert_eq!(size(vcx), 13.);
+        vcx.simulate_keystrokes("cmd-0");
+        assert_eq!(size(vcx), 14.);
     }
 
     /// Tombol ikon di baris atas membuka/menutup sidebar (selain Cmd+B).

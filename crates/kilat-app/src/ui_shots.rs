@@ -614,7 +614,7 @@ fn draw_search(project: &Path, query: &'static str, window_size: Size<Pixels>, o
         .collect();
     assert_eq!(
         selected.len(),
-        40,
+        2 * 21,
         "tinggi baris terpilih di {}",
         out.display()
     );

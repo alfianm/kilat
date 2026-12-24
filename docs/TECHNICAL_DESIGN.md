@@ -10,7 +10,7 @@ Kilat adalah satu binary Rust, satu process, tanpa JS runtime dan tanpa subproce
  ┌──────────────┐  path,event  ┌──────────────────┐ Buffer entity ┌──────────────────┐ elemen baris ┌──────────────────┐
  │ Disk         │ ───────────▶ │ kilat-workspace  │ ────────────▶ │ kilat-editor     │ ───────────▶ │ GPUI Kit + Metal │
  │ file sumber  │              │ file tree lazy   │               │ Buffer: rope+tree│              │ layout baris     │
- │ .gitignore   │              │ watcher + reload │               │ tab, undo, draft │              │ CodeEditor elem. │
+ │ .gitignore   │              │ watcher + reload │               │ file, undo, draft│              │ CodeEditor elem. │
  │ FSEvents     │              │ index quick open │               │ trait EditorBack.│              │ input + keymap   │
  └──────────────┘              └────────▲─────────┘               └────────▲─────────┘              └────────▲─────────┘
                                 hasil stream                        span highlight                    warna, keymap
@@ -60,7 +60,7 @@ Pertimbangkan satu workspace Cargo bersama dengan project HTTP client GPUI kamu,
 2. Ketik: edit masuk ke rope di UI thread (O(log n)), `InputEdit` dikirim ke parser. File < 2.000 baris: parse sinkron (< 2 ms). Lebih besar: parse di background, highlight lama tetap tampil sampai tree baru siap, supaya tidak flicker.
 3. Render: hanya baris terlihat + 20 baris buffer yang di-layout; span highlight diambil dari query cursor tree-sitter untuk rentang byte yang terlihat saja, bukan seluruh file.
 4. Simpan: tulis ke file sementara di folder yang sama lalu `rename` atomik; mtime disimpan untuk deteksi konflik dengan perubahan dari luar.
-5. Watcher: event FSEvents di-debounce 50 ms; buffer yang tidak dirty di-reload otomatis, yang dirty menampilkan banner "file berubah di disk".
+5. Watcher: event FSEvents di-debounce 50 ms; buffer yang tidak dirty di-reload otomatis, yang dirty menampilkan pemberitahuan "berubah di disk" di bawah kode.
 
 ## Model data inti
 
@@ -188,7 +188,7 @@ schema_version = 1
 
 [editor]
 font_family = "JetBrains Mono"
-font_size = 13.0
+font_size = 14.0
 line_height = 1.5
 tab_size = 4
 insert_spaces = true
