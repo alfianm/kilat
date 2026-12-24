@@ -1,14 +1,15 @@
 //! Baris atas window, menggantikan title bar dan status bar. Di atas sidebar:
 //! tombol window, nama folder, dan tombol sidebar. Di atas kode: file aktif,
-//! posisi kursor, dan bahasanya. Isi baris atas halaman Cari di project ada di
-//! `project_search`.
+//! posisi kursor, dan bahasanya, atau kolom cari dari `find_bar`. Isi baris atas
+//! halaman Cari di project ada di `project_search`.
 
 use std::{path::Path, sync::Arc};
 
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, TitleBar,
+    ActiveTheme as _, IconName, Selectable as _, TitleBar,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
+    input::{Input, InputState},
     tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -172,8 +173,10 @@ pub fn page_start(
         })
 }
 
+/// Baris atas file aktif. `find` menggantikan keterangan filenya.
 pub fn page_bar(
     page: Option<Page>,
+    find: Option<Stateful<Div>>,
     toggle: Option<Button>,
     go_to_line: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     window: &mut Window,
@@ -187,9 +190,14 @@ pub fn page_bar(
             .text_size(px(13.))
             .child(page.mark)
     });
+    let start = page_start(mark, toggle, window, cx);
+    if let Some(find) = find {
+        let content = h_flex().items_start().pr_3().child(start).child(find);
+        return growing_bar(content, colors.background, window);
+    }
     let content = h_flex()
         .pr_5()
-        .child(page_start(mark, toggle, window, cx))
+        .child(start)
         .when_some(page, |content, page| {
             let path = Path::new(&page.folder).join(&page.name);
             let path = path.display().to_string();
@@ -338,6 +346,66 @@ pub fn button(id: &'static str, cx: &App) -> Button {
             .hover(hover)
             .active(hover),
     )
+}
+
+/// Kolom isian setinggi 32 px; `focused` memberinya bingkai aksen.
+pub fn field(input: &Entity<InputState>, focused: bool, cx: &App) -> Div {
+    let colors = &theme::active(cx).colors;
+    let border = if focused {
+        colors.accent
+    } else {
+        colors.field_border
+    };
+    h_flex()
+        .min_w_0()
+        .h_8()
+        .px(px(10.))
+        .rounded_lg()
+        .border_1()
+        .border_color(hsla(border))
+        .bg(hsla(colors.sidebar))
+        .text_color(hsla(colors.strong))
+        // Menggeser mouse di sini memilih teks, bukan memindahkan window. Klik di
+        // tepinya, di luar `Input`, juga memindahkan fokus ke kolom ini.
+        .on_mouse_down(MouseButton::Left, {
+            let focus = input.focus_handle(cx);
+            move |_, window, cx| {
+                cx.stop_propagation();
+                if !window.default_prevented() {
+                    window.focus(&focus, cx);
+                }
+            }
+        })
+        .child(Input::new(input).appearance(false).h_6().px_0())
+}
+
+/// Pilihan pencarian di dalam kolom isian.
+pub fn option_button(id: &'static str, label: &'static str, on: bool, cx: &App) -> Button {
+    let colors = &theme::active(cx).colors;
+    let (background, foreground) = if on {
+        (colors.raised, hsla(colors.strong))
+    } else {
+        (colors.guide, cx.theme().foreground)
+    };
+    let background = hsla(background);
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(foreground)
+                .hover(background)
+                .active(background),
+        )
+        // Tombol yang terpilih memakai warna `active`. `color` hanya digambar 20%.
+        .selected(on)
+        .flex_none()
+        .p_0()
+        .w(px(26.))
+        .h_6()
+        .rounded(px(5.))
+        .toggled(on)
+        .accessibility_label(label)
+        .tooltip(label)
+        .debug_selector(|| id.into())
 }
 
 /// Mouse down tidak diteruskan ke [`TitleBar`]: menekan tombol tidak menggeser

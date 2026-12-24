@@ -1,5 +1,6 @@
-//! Gambar window utama, daftar Terbuka, tree, dan halaman pencarian ke
-//! `target/ui-shots` untuk memeriksa tampilan tanpa merekam layar (T20).
+//! Gambar window utama, daftar Terbuka, tree, halaman pencarian, dan kolom cari
+//! di file ke `target/ui-shots` untuk memeriksa tampilan tanpa merekam layar
+//! (T20).
 //!
 //! GPUI menggambar isi window dengan Metal ke tekstur, bukan ke layar, dan
 //! teksnya memakai CoreText asli. Saat membaca gambarnya, ingat bahwa:
@@ -17,18 +18,19 @@ use std::{
 
 use gpui_apple::{AppleTextSystem, metal_renderer::MetalHeadlessRenderer};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, DevicePixels, Entity, HeadlessAppContext, Keystroke,
-    MouseMoveEvent, Pixels, PlatformInput, Size, WindowBounds, WindowOptions,
+    Action, AnyWindowHandle, AppContext as _, Bounds, DevicePixels, Entity, HeadlessAppContext,
+    Keystroke, MouseMoveEvent, Pixels, PlatformInput, Size, WindowBounds, WindowOptions,
     component::{Theme, ThemeMode},
     point, px, size,
 };
 use kilat_config::{Keymap, Settings};
+use kilat_editor::EditorBackend as _;
 use kilat_syntax::{Scope, language};
 use kilat_theme::{Rgba, Theme as KilatThemeData};
 use kilat_workspace::Workspace;
 
 use crate::{
-    FindInProject, ToggleSidebar,
+    Find, FindInProject, FindReplace, ToggleSidebar,
     assets::AppAssets,
     file_tree::FileTreeView,
     fonts,
@@ -75,6 +77,17 @@ fn ui_shots() {
         let window_size = size(px(width.into()), px(height.into()));
         draw_search(&project, query, window_size, &out);
     }
+    for ((width, height), query, replace) in [
+        (SIZES[0], "tidakada", false),
+        (SIZES[0], "items", true),
+        (SIZES[1], "items", false),
+        (SIZES[1], "request)", true),
+    ] {
+        let name = if replace { "ganti" } else { "cari-di-file" };
+        let out = dir.join(format!("{name}-{width}x{height}.png"));
+        let window_size = size(px(width.into()), px(height.into()));
+        draw_find(&project, query, replace, window_size, &out);
+    }
 }
 
 /// Urutannya sama dengan `main`, tetapi dengan setelan bawaan supaya gambarnya
@@ -91,6 +104,7 @@ pub(crate) fn start_app(settings: &Settings) -> (HeadlessAppContext, KilatThemeD
         Theme::change(ThemeMode::Dark, None, cx);
         theme::apply(&theme, cx);
         fonts::apply_editor_font(&settings.editor, cx);
+        crate::find_bar::bind_keys(cx);
         crate::keymap::bind(&Keymap::default(), cx);
     });
     (cx, theme)
@@ -281,6 +295,120 @@ fn draw_open_files(project: &Path, out: &Path) {
     }
 }
 
+fn type_text(text: &'static str, window: AnyWindowHandle, cx: &mut HeadlessAppContext) {
+    cx.update_window(window, |_, window, cx| {
+        for ix in 0..text.len() {
+            let keystroke = Keystroke::parse(&text[ix..=ix]).unwrap();
+            window.dispatch_keystroke(keystroke, cx);
+        }
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// Kolom cari di file, dengan hasil pertama yang aktif. Bersama kolom gantinya,
+/// pilihan "Case-sensitive" juga menyala.
+fn draw_find(
+    project: &Path,
+    query: &'static str,
+    replace: bool,
+    window_size: Size<Pixels>,
+    out: &Path,
+) {
+    let settings = Settings::default();
+    let (mut cx, theme) = start_app(&settings);
+    let (window, view) = open_project(project, settings, &mut cx);
+    resize(window, window_size, &mut cx);
+    // Hasilnya dicari dengan tema lain, lalu temanya diganti.
+    let mut other = theme.clone();
+    other.colors.accent = theme.colors.error;
+    other.colors.match_background = theme.colors.error;
+    cx.update(|cx| theme::apply(&other, cx));
+    let action: Box<dyn Action> = match replace {
+        true => Box::new(FindReplace),
+        false => Box::new(Find),
+    };
+    cx.update_window(window, |_, window, cx| window.dispatch_action(action, cx))
+        .unwrap();
+    type_text(query, window, &mut cx);
+    for key in ["cmd-alt-c", "enter"] {
+        if replace || key == "enter" {
+            cx.update_window(window, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+    }
+    cx.update(|cx| {
+        theme::apply(&theme, cx);
+        let pane = view.read(cx).editor_pane.clone();
+        pane.update(cx, |pane, cx| pane.refresh_theme(cx));
+    });
+    cx.run_until_parked();
+    let image = cx.capture_screenshot(window).unwrap();
+    image.save(out).unwrap();
+    // Pilihan yang menyala ada di kiri 600 px. Tombol ganti ada di kanannya atau
+    // di baris kedua.
+    let raised = theme.colors.raised;
+    let raised = [raised.r, raised.g, raised.b, 255];
+    let is_option = |x: u32, y: u32| x < 2 * 600 && y < 2 * 44;
+    for option in [true, false] {
+        let mut bar = image.enumerate_pixels().filter(|(_, y, _)| *y < 2 * 82);
+        let raised = bar.any(|(x, y, pixel)| is_option(x, y) == option && pixel.0 == raised);
+        assert_eq!(raised, replace, "latar tombol di {}", out.display());
+    }
+
+    let results: Vec<_> = cx.update(|cx| {
+        let pane = view.read(cx).editor_pane.read(cx);
+        let backend = &pane.active_document().unwrap().backend;
+        let text = backend.text(cx);
+        let state = backend.state().read(cx);
+        let bounds =
+            |(start, found): (usize, &str)| state.range_to_bounds(&(start..start + found.len()));
+        text.match_indices(query).filter_map(bounds).collect()
+    });
+    // Di dalam hasil hanya ada dua warna dan campurannya, tanpa warna sintaks dan
+    // kurung.
+    for (ix, bounds) in results.into_iter().enumerate() {
+        if bounds.bottom() > window_size.height {
+            break;
+        }
+        let (background, text) = match ix {
+            0 => (theme.colors.accent, theme.on_accent()),
+            _ => (theme.colors.match_background, theme.colors.match_text),
+        };
+        let bounds = bounds.scale(2.);
+        let (left, right) = (bounds.left().0 as u32 + 1, bounds.right().0 as u32 - 1);
+        let (top, bottom) = (bounds.top().0 as u32 + 1, bounds.bottom().0 as u32 - 1);
+        let pixels = (top..bottom).flat_map(|y| (left..right).map(move |x| (x, y)));
+        let pixels: Vec<_> = pixels.map(|(x, y)| image.get_pixel(x, y).0).collect();
+        for color in [background, text] {
+            let expected = [color.r, color.g, color.b, 255];
+            assert!(
+                pixels.contains(&expected),
+                "{color} tidak ada di hasil {ix}"
+            );
+        }
+        for pixel in pixels {
+            assert!(
+                is_mixed_from(pixel, background, text),
+                "{pixel:?} di hasil {ix}"
+            );
+        }
+    }
+}
+
+/// `pixel` ada di garis lurus antara kedua warna.
+fn is_mixed_from(pixel: [u8; 4], from: Rgba, to: Rgba) -> bool {
+    let [r, g, b, _] = pixel.map(f32::from);
+    let [from_r, from_g, from_b] = [from.r, from.g, from.b].map(f32::from);
+    let [to_r, to_g, to_b] = [to.r, to.g, to.b].map(f32::from);
+    let part = (g - from_g) / (to_g - from_g);
+    let close = |value: f32, from: f32, to: f32| (from + part * (to - from) - value).abs() < 4.;
+    close(r, from_r, to_r) && close(b, from_b, to_b)
+}
+
 /// Halaman pencarian untuk `query`, dengan hasil pertama terpilih.
 fn draw_search(project: &Path, query: &'static str, window_size: Size<Pixels>, out: &Path) {
     let settings = Settings::default();
@@ -292,13 +420,7 @@ fn draw_search(project: &Path, query: &'static str, window_size: Size<Pixels>, o
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        for ix in 0..query.len() {
-            let keystroke = Keystroke::parse(&query[ix..=ix]).unwrap();
-            window.dispatch_keystroke(keystroke, cx);
-        }
-    })
-    .unwrap();
+    type_text(query, window, &mut cx);
     cx.advance_clock(Duration::from_millis(300));
     cx.run_until_parked();
     let image = cx.capture_screenshot(window).unwrap();

@@ -760,7 +760,7 @@ impl EditorPane {
                         );
                         this.schedule_brackets(id, Duration::ZERO, cx);
                         if this.active == Some(ix) && this.find_visible {
-                            this.sync_find_bar(cx);
+                            this.sync_find_bar(window, cx);
                         }
                         cx.notify();
                     }
@@ -877,13 +877,16 @@ impl EditorPane {
         doc.backend.set_soft_wrap(doc.soft_wrap, window, cx);
     }
 
-    /// Tema berganti: warnai ulang kurung semua dokumen.
+    /// Tema berganti: warnai ulang kurung semua dokumen dan hasil pencarian.
     pub fn refresh_theme(&mut self, cx: &mut Context<Self>) {
         for ix in 0..self.documents.len() {
             self.documents[ix].matched_at = None;
             self.apply_bracket_colors(ix, cx);
             let id = self.documents[ix].id;
             self.update_bracket_match(id, cx);
+        }
+        if let Some(find_bar) = &self.find_bar {
+            find_bar.update(cx, |bar, cx| bar.repaint(cx));
         }
         cx.notify();
     }
@@ -1133,14 +1136,40 @@ impl EditorPane {
         }
     }
 
+    /// Kolom cari untuk baris atas, kalau sedang dibuka.
+    pub fn render_find(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        self.active_document()?;
+        let find_bar = self.find_bar.clone().filter(|_| self.find_visible)?;
+        let bar = find_bar.update(cx, |bar, cx| bar.render_bar(window, cx));
+        // Perintah di menu tetap berlaku untuk file aktif.
+        Some(Self::with_actions(bar, cx))
+    }
+
+    fn with_actions<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
+        element
+            .on_action(cx.listener(Self::select_next_occurrence))
+            .on_action(cx.listener(Self::toggle_line_comment))
+            .on_action(cx.listener(Self::duplicate_line))
+            .on_action(cx.listener(Self::move_line_up))
+            .on_action(cx.listener(Self::move_line_down))
+            .on_action(cx.listener(Self::toggle_soft_wrap))
+    }
+
     /// Find bar mengikuti tab aktif dan isi dokumen.
-    fn sync_find_bar(&self, cx: &mut Context<Self>) {
+    fn sync_find_bar(&self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(find_bar), true) = (&self.find_bar, self.find_visible) else {
             return;
         };
         let backend = self.active_document().map(|doc| doc.backend.clone());
         find_bar.update(cx, |bar, cx| {
-            bar.set_target(backend, cx);
+            match backend {
+                Some(backend) => bar.set_target(backend, window, cx),
+                None => bar.clear_target(cx),
+            }
             bar.refresh(cx);
         });
     }
@@ -1149,11 +1178,8 @@ impl EditorPane {
         if ix >= self.documents.len() {
             return;
         }
-        let changed = self.active != Some(ix);
         self.active = Some(ix);
-        if changed {
-            self.sync_find_bar(cx);
-        }
+        self.sync_find_bar(window, cx);
         if !self.find_visible {
             self.documents[ix].backend.focus(window, cx);
         }
@@ -1210,27 +1236,14 @@ impl Render for EditorPane {
             .active_document()
             .and_then(|doc| doc.disk_conflict)
             .map(|change| conflict_banner(change, cx));
+        let pane = Self::with_actions(v_flex().id("editor-pane"), cx);
         let theme = cx.theme();
         let font_family = theme.mono_font_family.clone();
         let font_size = theme.mono_font_size;
         let doc = self.active.and_then(|ix| self.documents.get(ix));
 
-        v_flex()
-            .id("editor-pane")
-            .on_action(cx.listener(Self::select_next_occurrence))
-            .on_action(cx.listener(Self::toggle_line_comment))
-            .on_action(cx.listener(Self::duplicate_line))
-            .on_action(cx.listener(Self::move_line_up))
-            .on_action(cx.listener(Self::move_line_down))
-            .on_action(cx.listener(Self::toggle_soft_wrap))
-            .size_full()
+        pane.size_full()
             .bg(theme.background)
-            .when_some(
-                self.find_bar
-                    .clone()
-                    .filter(|_| self.find_visible && doc.is_some()),
-                |pane, find_bar| pane.child(find_bar),
-            )
             .when_some(self.error.clone(), |pane, error| {
                 pane.child(banner(error, theme.danger, theme.danger_foreground))
             })

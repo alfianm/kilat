@@ -16,16 +16,20 @@ use gpui_kit::component::input::{
 use gpui_kit::*;
 use kilat_syntax::{LanguageId, SyntaxSnapshot};
 
+use crate::backend::Shared;
+
 /// Dokumen sampai ukuran ini di-parse sinkron (± 2.000 baris kode).
 pub const SYNC_PARSE_MAX_BYTES: usize = 64 * 1024;
 /// Jeda parse background setelah ketikan (file besar).
 const EDIT_DEBOUNCE: Duration = Duration::from_millis(30);
 
 /// Factory untuk `EditorState::set_highlighter_factory`.
-pub fn highlighter_factory() -> InputHighlighterFactory {
-    Rc::new(|name: &str| {
+pub(crate) fn highlighter_factory(shared: Rc<Shared>) -> InputHighlighterFactory {
+    Rc::new(move |name: &str| {
         let language = kilat_syntax::by_name(name).filter(|language| language.has_grammar())?;
-        Some(Box::new(KilatHighlighter::new(language.id)) as Box<dyn InputHighlighter>)
+        let mut highlighter = KilatHighlighter::new(language.id);
+        highlighter.shared = shared.clone();
+        Some(Box::new(highlighter) as Box<dyn InputHighlighter>)
     })
 }
 
@@ -40,6 +44,7 @@ struct State {
 pub struct KilatHighlighter {
     language: LanguageId,
     state: Rc<RefCell<State>>,
+    shared: Rc<Shared>,
 }
 
 impl KilatHighlighter {
@@ -52,8 +57,40 @@ impl KilatHighlighter {
                 version: 0,
                 task: None,
             })),
+            shared: Rc::default(),
         }
     }
+}
+
+/// Buang warna `runs` di dalam `found`. Keduanya terurut; `runs` tetap tanpa
+/// celah.
+fn uncolored(
+    runs: Vec<(Range<usize>, HighlightStyle)>,
+    found: &[Range<usize>],
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut result = Vec::with_capacity(runs.len());
+    let first = runs.first().map_or(0, |(run, _)| run.start);
+    let mut found = found[found.partition_point(|range| range.end <= first)..]
+        .iter()
+        .peekable();
+    for (run, style) in runs {
+        let mut start = run.start;
+        while start < run.end {
+            while found.next_if(|range| range.end <= start).is_some() {}
+            let (end, style) = match found.peek() {
+                Some(range) if range.start <= start => {
+                    let color = None;
+                    (range.end, HighlightStyle { color, ..style })
+                }
+                Some(range) => (range.start, style),
+                None => (run.end, style),
+            };
+            let end = end.min(run.end);
+            result.push((start..end, style));
+            start = end;
+        }
+    }
+    result
 }
 
 fn to_tree_sitter_edit(edit: &InputEdit) -> kilat_syntax::InputEdit {
@@ -84,6 +121,12 @@ impl KilatHighlighter {
         window: &mut Window,
         cx: &mut Context<gpui_kit::component::input::EditorState>,
     ) {
+        // Highlighter yang baru dibuat menerima edit kosong: teksnya masih sama.
+        let is_change =
+            |edit: &InputEdit| edit.start_byte < edit.old_end_byte.max(edit.new_end_byte);
+        if edits.iter().any(is_change) {
+            self.shared.text_changed();
+        }
         let language = self.language;
         let source = Arc::new(text.to_string());
         let initial = {
@@ -215,7 +258,7 @@ impl InputHighlighter for KilatHighlighter {
         if cursor < range.end {
             runs.push((cursor..range.end, HighlightStyle::default()));
         }
-        runs
+        uncolored(runs, &self.shared.found.borrow())
     }
 
     fn fold_ranges(&self, _: &Rope) -> Vec<FoldRange> {
@@ -227,8 +270,8 @@ impl InputHighlighter for KilatHighlighter {
 mod tests {
     use std::sync::Arc;
 
-    use gpui_kit::HighlightStyle;
     use gpui_kit::component::input::{HighlightStyleResolver, InputHighlighter as _};
+    use gpui_kit::{HighlightStyle, Hsla};
     use kilat_syntax::{LanguageId, SyntaxSnapshot};
 
     use super::KilatHighlighter;
@@ -250,15 +293,61 @@ mod tests {
         }
     }
 
-    #[test]
-    fn styles_cover_range_without_gaps() {
+    fn parsed(text: &str) -> KilatHighlighter {
         let highlighter = KilatHighlighter::new(LanguageId::Rust);
-        let text = "fn main() { let s = \"x\"; }";
         {
             let mut state = highlighter.state.borrow_mut();
             state.source = Arc::new(text.to_string());
             state.snapshot = Some(SyntaxSnapshot::parse(LanguageId::Rust, text, None).unwrap());
         }
+        highlighter
+    }
+
+    /// Hanya teks hasil pencarian yang kehilangan warnanya.
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn found_text_has_no_syntax_color() {
+        let text = "fn main() { let s = \"x\"; }";
+        let highlighter = parsed(text);
+        // Warna per huruf; gagal kalau ada celah atau tumpang tindih.
+        let colors = |found: &[std::ops::Range<usize>], range: std::ops::Range<usize>| {
+            highlighter.shared.found.replace(found.to_vec());
+            let mut colors: Vec<Option<Hsla>> = Vec::new();
+            for (run, style) in highlighter.styles(&range, &Names) {
+                assert_eq!(run.start, range.start + colors.len(), "{found:?}");
+                colors.resize(run.end - range.start, style.color);
+            }
+            assert_eq!(colors.len(), range.len(), "{found:?}");
+            colors
+        };
+        let plain = colors(&[], 0..text.len());
+        assert!(plain.contains(&Some(gpui_kit::red())));
+        for found in [
+            vec![0..text.len()],
+            vec![0..2],
+            vec![1..13],
+            vec![0..1, 1..2, 12..14, 20..23],
+            vec![13..14, 21..22, 25..26],
+        ] {
+            let mut expected = plain.clone();
+            for range in &found {
+                expected[range.clone()].fill(None);
+            }
+            for range in [0..text.len(), 1..22, 13..text.len()] {
+                let expected = &expected[range.clone()];
+                assert_eq!(
+                    colors(&found, range.clone()),
+                    expected,
+                    "{found:?} {range:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn styles_cover_range_without_gaps() {
+        let text = "fn main() { let s = \"x\"; }";
+        let highlighter = parsed(text);
         let range = 0..text.len();
         let runs = highlighter.styles(&range, &Names);
         let mut cursor = 0;

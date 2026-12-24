@@ -265,12 +265,17 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 1j47m, review 24m, perbaikan 17m, re-review 29m; total 2j57m (terukur 10620s) — aktif ~19s, jeda 0s, tidak diketahui 39028s
-- [ ] **T27. Cari dan ganti di baris atas** (S)
+- [x] **T27. Cari dan ganti di baris atas** (S)
   - AC1: Cmd+F dan Cmd+Option+F mengganti isi baris atas tanpa menggeser kode di lebar 1280 px; di 640 px kolom ganti turun ke baris kedua
   - AC2: hasil aktif berlatar aksen, hasil lain `match`; "1 dari 21", "Tidak ada hasil", dan pesan regex salah terlihat
   - AC3: test T10 (Enter, Shift+Enter, regex, huruf besar, ganti satu dan semua, Esc) tetap lulus
   - Verifikasi: dasar
   - Depends on: T23
+  <details><summary>2 verifikasi lulus · review lulus · 10 file</summary><pre>
+  - Bukti: {"head":"07fbcbd2cb667d052af6d64f1ba8cbc3436fbdc0","checks":{"script/verify.sh":{"outcome":"pass","result":"VERIFY OK: fmt, clippy, test workspace (app 106, editor 22), build release","at":"2026-12-24T02:29:19Z"},"cargo test -p kilat-app -- --ignored ui_shots":{"outcome":"pass","result":"lulus pada kode yang sama; gambar 1280 dan 640 px cocok dengan mockup","at":"2026-12-24T02:29:19Z"}},"review":{"tree":"540181bca3fe56de2b03431d60e925e7736af5d2","verdict":"pass","note":"Review awal 1 blocker, lalu 2 re-review, akhirnya tanpa temuan (tree 8bb3dfe8; sesudahnya hanya CLAUDE.md di-commit). Reviewer tidak menjalankan test karena batas beban laptop","files":["crates/kilat-app/src/assets.rs","crates/kilat-app/src/editor_pane.rs","crates/kilat-app/src/find_bar.rs","crates/kilat-app/src/project_search.rs","crates/kilat-app/src/root.rs","crates/kilat-app/src/top_bar.rs","crates/kilat-app/src/ui_shots.rs","crates/kilat-editor/src/backend.rs","crates/kilat-editor/src/highlighter.rs","crates/kilat-editor/src/lib.rs"],"at":"2026-12-24T02:29:19Z"}}
+  </pre></details>
+
+  - Durasi: dev 46m, review 3m, perbaikan 6m, re-review 3m; total 58m (terukur 3480s) — aktif ~745s, jeda 0s, tidak diketahui 6516s
 - [ ] **T28. Palet Cari file** (M)
   - AC1: tiap baris berisi tanda, nama, dan folder dengan huruf yang cocok ditebalkan; baris terpilih `raised` dengan tanda menyala; latar diredupkan dan klik di luar menutup; tidak terpotong di 640×400
   - AC2: kolom kosong menampilkan sampai 8 file "Terakhir dibuka" di window itu tanpa file aktif; kalau belum ada, daftar file seperti sekarang
@@ -317,9 +322,8 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-23 (dari T20, Reviewer): Reviewer T20: urutan tab saat membuka beberapa file sekaligus (argumen CLI, Finder, Cmd+O) mengikuti urutan selesai dimuat, bukan urutan yang diminta. Relevan untuk daftar Terbuka di T24
 - 2026-12-23 (dari T20 dan T21, Reviewer): Batas waktu di `kilat-syntax/tests/perf.rs` dan `external_change_is_reported_quickly` gagal saat mesin sibuk. Usul: periksa hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
 - 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: `guide` jatuh ke `border` (One Dark Pro 1,13:1), dan tema terang tanpa `editor.foreground` mendapat #D4D4D4. Usul: `tree.indentGuidesStroke`, bawaan menurut `type`, `tokenColors` tanpa scope
-- 2026-12-23 (dari T23 dan T25, Reviewer): Ketikan hilang karena fokusnya di window, bug lama: setelah klik area kosong baris atas, dan di file yang dibuka setelah semua file ditutup dengan find bar tampil. Usul: kembalikan fokus ke editor
+- 2026-12-23 (dari T23 dan T25, Reviewer): Ketikan hilang karena fokusnya di window, bug lama: setelah klik area kosong baris atas, di file yang dibuka setelah semua file ditutup dengan find bar tampil, dan sesudah berpindah file dari kode selama find bar tampil. Usul: kembalikan fokus ke editor
 - 2026-12-23 (dari T23, Reviewer): Penjaga klik ganda baris atas juga menahan klik sah di tombol yang sama dalam 0,5 detik (posisi, Esc, posisi lagi). Usul saat T28: teruskan tekanan yang mendarat di tombol, tahan hanya yang mendarat di tempat lain
-- 2026-12-23 (dari T24, Reviewer): Kolom cari tetap mencari di file lama, sudah ada sebelum T24: saat file aktif di tengah daftar ditutup atau preview diganti preview lain, `activate` hanya membandingkan indeks. Usul: bandingkan ID dokumen, bersama T27
 - 2026-12-23 (dari T24, Reviewer): Kosmetik sidebar: garis pembatas 1 px memutus baris aktif dari halaman kode, tidak ada di mockup (usul `with_handle_appearance`); folder pada nama kembar dibatasi separuh baris walaupun masih ada ruang, dan di sidebar 160 px hampir hilang (usul: batas separuh hanya kalau keduanya tidak muat)
 - 2026-12-23 (dari T25 dan T26, Reviewer): Hasil pencarian dan warnanya tidak diperbarui saat file berubah, hilang di setiap ketikan, dan urutan filenya bisa berubah. Usul: cari ulang lewat watcher, tahan hasil lama, urutkan menurut path
 - 2026-12-23 (dari T25, Reviewer): Cmd+W di halaman pencarian menutup file aktif di daftar Terbuka yang sedang tidak tampil, bukan halamannya, seperti sebelum T25. Putuskan bersama user
@@ -327,6 +331,7 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-23 (dari T25, Reviewer): Palet Cari file, usul bersama T28: Tab membawa fokus keluar dari palet (Esc lalu tidak menutupnya), dan huruf yang diketik sebelum file pilihan tampil masuk ke file lama (0–81 ms di log app; sebelum T25 hurufnya hilang)
 - 2026-12-24 (dari T26, Reviewer): Prioritas tinggi, bug lama editor: sekitar sepertiga kurung kehilangan warna kedalamannya (AC T9), karena `combine_highlights` memilih sembarang antara warna token dan kurung. Usul: gabungkan di `KilatHighlighter`, seperti `overlay`
 - 2026-12-24 (dari T26, Reviewer): Kinerja: `kilat_syntax::brackets` kuadratik di file yang gagal diurai (JS 2 MB: 21 detik) dan menahan warna hasil lain; usul `HashSet`. Baris penuh token lambat di editor (SQL 70 ms per layar), karena GPUI membuat font per warna
+- 2026-12-24 (dari T27, Reviewer): Mengubah query lalu segera menekan Enter di kolom ganti bisa mengganti hasil query lama, karena pencarian barunya belum selesai. Perilaku lama, paling mungkin di file besar; belum diuji. Usul: tunggu pencarian selesai
 
 ## Log keputusan
 
@@ -428,6 +433,10 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-24 (T26): Teks hasil dipotong selebar kolomnya sebelum dibentuk, karena GPUI membuat font baru di setiap pergantian warna. Ditolak: menggambar huruf sendiri dan menjatah pewarnaan per frame
 - 2026-12-24 (T26): Batas yang diketahui (AC2): kalau semua baris yang tampil penuh token pendek, lompatan satu layar per frame melewati 16 ms (SQL padat median 20,5 ms; 300 px per frame maks 10,3 ms). Editor butuh 70-81 ms untuk isi padat
 - 2026-12-24 (T26): `search_frame_time`: semua barisnya berbeda, karena GPUI menyimpan bentuk teks yang sama, dan setiap frame memakai waktu tercepat dari tiga ulangan, karena proses lain hanya bisa menambah waktunya
+- 2026-12-24 (T27): Di dalam hasil pencarian, warna sintaks dan kurung tidak dipasang, karena pustaka memilih sembarang di antara warna yang bertumpuk. Hasil aktif hanya ada selama fokusnya bukan di kode: seleksi menutupi latar hasil
+- 2026-12-24 (T27): Kolom cari digambar dari render window, bukan view sendiri, supaya penjaga klik ganda baris atas mengenali tombol yang saling menggantikan. Catatan letak kurung dihapus hanya kalau teksnya benar-benar berubah
+- 2026-12-24 (T27): Di 640 px, Cmd+F juga menaruh "Ganti…" di baris kedua, jadi kode bergeser 38 px di lebar itu saja
+- 2026-12-24 (T27): Uji rusak dibatasi 8 kerusakan, dan reviewer tidak menjalankan test: satu mutasi membuat loop tanpa akhir dan laptop restart dua kali (aturannya di CLAUDE.md)
 
 ## Perubahan
 

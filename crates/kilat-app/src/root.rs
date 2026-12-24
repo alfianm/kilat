@@ -97,7 +97,7 @@ pub struct KilatWindow {
     requested: Option<PathBuf>,
     /// Kolom find bar yang dipakai saat halaman pencarian dibuka.
     find_focus: Option<FocusHandle>,
-    editor_pane: Entity<EditorPane>,
+    pub(crate) editor_pane: Entity<EditorPane>,
     sidebar_open: bool,
     /// Fokus root: menerima keybinding global saat tidak ada editor aktif.
     focus_handle: FocusHandle,
@@ -844,7 +844,11 @@ impl Render for KilatWindow {
             let go_to_line = cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.go_to_line(&GoToLine, window, cx)
             });
-            let bar = top_bar::page_bar(self.active_page(cx), page_toggle, go_to_line, window, cx);
+            let page = self.active_page(cx);
+            let find = self
+                .editor_pane
+                .update(cx, |pane, cx| pane.render_find(window, cx));
+            let bar = top_bar::page_bar(page, find, page_toggle, go_to_line, window, cx);
             (bar, self.editor_pane.clone().into_any_element())
         };
         let watch_clicks = self
@@ -3057,6 +3061,262 @@ mod tests {
         let (_root, vcx, _tmp) = project_window(cx, &["a.txt"]);
         vcx.simulate_keystrokes("cmd-shift-f");
         let close = vcx.debug_bounds("search-close").unwrap();
+        drag(vcx, close.center() - point(px(60.), px(0.)), 6., 1);
+    }
+
+    /// Letak huruf pertama di kode.
+    fn code_origin(
+        vcx: &mut VisualTestContext,
+        backend: &kilat_editor::CodeEditorBackend,
+    ) -> Point<Pixels> {
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let state = backend.state().read(cx);
+            state.range_to_bounds(&(0..1)).unwrap().origin
+        })
+    }
+
+    /// Tombol atau kolom isian `id` diklik sebagai klik ke-`click_count`.
+    fn press(vcx: &mut VisualTestContext, id: &'static str, click_count: usize) {
+        let position = vcx.debug_bounds(id).unwrap().center();
+        click(vcx, position, click_count);
+    }
+
+    fn assert_status(vcx: &mut VisualTestContext, status: &'static str) {
+        vcx.run_until_parked();
+        let shown = vcx.debug_bounds(status).is_some();
+        assert!(shown, "{status:?} tidak tampil");
+    }
+
+    /// AC T27: kolom cari menggantikan keterangan file tanpa menggeser kode. Di
+    /// window sempit kolom gantinya turun ke baris kedua.
+    #[gpui_kit::test]
+    fn find_bar_fits_the_top_bar(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "x\n");
+        for (keys, width, left, replace_row) in [
+            ("", 1280., 272. + 53., 0),
+            ("", 640., 272. + 53., 1),
+            ("cmd-b", 1280., 90. + 28. + 29., 0),
+            ("", 640., 90. + 28. + 29., 1),
+        ] {
+            vcx.simulate_keystrokes(keys);
+            vcx.simulate_resize(size(px(width), px(400.)));
+            let step = format!("lebar {width}, kiri {left}");
+            let code = code_origin(vcx, &backend);
+            assert!(vcx.debug_bounds("page-name").is_some());
+            let toggle = vcx.debug_bounds("sidebar-toggle").unwrap();
+
+            vcx.simulate_keystrokes("cmd-f");
+            assert!(vcx.debug_bounds("page-name").is_none());
+            let show = vcx.debug_bounds("find-show-replace").unwrap();
+            if width == 1280. {
+                assert_eq!(code_origin(vcx, &backend), code, "{step}");
+                assert_eq!(show.top(), px(6.));
+            }
+
+            vcx.simulate_keystrokes("cmd-alt-f");
+            assert!(vcx.debug_bounds("find-show-replace").is_none());
+            let bounds = |id: &'static str| vcx.debug_bounds(id).unwrap();
+            let [find, replace, all] = ["find-field", "replace-field", "replace-all"].map(bounds);
+            let close = vcx.debug_bounds("find-close").unwrap();
+            let row = 38. * replace_row as f32;
+            assert_eq!(find.origin, point(px(left), px(6.)), "{step}");
+            assert_eq!(find.size.height, px(32.));
+            assert_eq!(replace.top(), px(6. + row), "{step}");
+            assert_eq!(replace.left() == find.left(), replace_row == 1, "{step}");
+            assert_eq!(close.top_right(), point(px(width - 12.), px(8.)), "{step}");
+            assert!(all.right() < close.left(), "{step}");
+            assert_eq!(vcx.debug_bounds("sidebar-toggle"), Some(toggle), "{step}");
+            let shifted = code_origin(vcx, &backend) - code;
+            assert_eq!(shifted, point(px(0.), px(row)), "{step}");
+            vcx.simulate_keystrokes("escape");
+            assert_eq!(code_origin(vcx, &backend), code, "{step}");
+        }
+    }
+
+    /// AC T27: keterangan hasil untuk setiap keadaan. Sepanjang apa pun teksnya,
+    /// kode tidak bergeser.
+    #[gpui_kit::test]
+    fn find_status_describes_the_results(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "satu Satu satu (\n");
+        vcx.simulate_resize(size(px(640.), px(400.)));
+        place(vcx, &backend, 0..0);
+        vcx.simulate_keystrokes("cmd-f");
+        let code = code_origin(vcx, &backend);
+        let assert_status = |vcx: &mut VisualTestContext, status: &'static str| {
+            assert_status(vcx, status);
+            assert_eq!(code_origin(vcx, &backend), code, "{status:?}");
+        };
+        assert_status(vcx, "");
+        vcx.simulate_input("satu");
+        assert_status(vcx, "3 hasil");
+        for (key, status) in [
+            ("enter", "1 dari 3"),
+            ("enter", "2 dari 3"),
+            ("shift-enter", "1 dari 3"),
+            ("shift-enter", "3 dari 3"),
+            ("enter", "1 dari 3"),
+        ] {
+            vcx.simulate_keystrokes(key);
+            assert_status(vcx, status);
+        }
+        press(vcx, "find-case", 1);
+        assert_status(vcx, "1 dari 2");
+        vcx.simulate_keystrokes("cmd-a");
+        vcx.simulate_input("(");
+        assert_status(vcx, "1 hasil");
+        press(vcx, "find-regex", 1);
+        assert_status(vcx, "Regex tidak valid");
+        vcx.simulate_input("tiga)");
+        assert_status(vcx, "Tidak ada hasil");
+        vcx.simulate_keystrokes("cmd-a backspace");
+        assert_status(vcx, "");
+    }
+
+    /// Seleksi di kode menutupi latar hasil, jadi hasil aktif hanya ada selama
+    /// fokusnya bukan di kode. Pencarian dilanjutkan dari kursor, dan yang
+    /// diganti adalah hasil yang terpilih di kode.
+    #[gpui_kit::test]
+    fn searching_continues_from_the_cursor(cx: &mut TestAppContext) {
+        let (root, vcx, backend, _tmp) = editor_window(cx, "a.txt", &"x\n".repeat(5));
+        place(vcx, &backend, 0..0);
+        vcx.simulate_keystrokes("cmd-f x");
+        assert_status(vcx, "5 hasil");
+        vcx.simulate_keystrokes("enter");
+        assert_status(vcx, "1 dari 5");
+        let third_line = vcx.update(|_, cx| {
+            let state = backend.state().read(cx);
+            state.range_to_bounds(&(4..5)).unwrap().center()
+        });
+        // Klik keduanya memilih `x` di baris ketiga.
+        let select = |vcx: &mut VisualTestContext| {
+            for click_count in [1, 2] {
+                click(vcx, third_line, click_count);
+                assert!(typing_in_code(vcx));
+                assert_status(vcx, "5 hasil");
+            }
+        };
+        select(vcx);
+        vcx.simulate_keystrokes("cmd-alt-f");
+        assert_status(vcx, "3 dari 5");
+        select(vcx);
+        // Seleksinya tetap tergambar selama app lain yang aktif.
+        vcx.deactivate_window();
+        assert_status(vcx, "5 hasil");
+        vcx.update(|window, _| window.activate_window());
+        assert_status(vcx, "5 hasil");
+        // Klik yang mengaktifkan window lagi langsung mengenai kolom cari.
+        vcx.deactivate_window();
+        press(vcx, "find-field", 1);
+        vcx.update(|window, _| window.activate_window());
+        assert_status(vcx, "3 dari 5");
+        select(vcx);
+        // Membuka lagi file yang sudah tampil tidak mengubah apa pun.
+        open_in_order(&root, vcx, &["a.txt"]);
+        assert!(typing_in_code(vcx));
+        assert_status(vcx, "5 hasil");
+        press(vcx, "replace-one", 1);
+        assert_eq!(text_of(vcx, &backend), "x\nx\n\nx\nx\n");
+        assert_status(vcx, "3 dari 4");
+        press(vcx, "find-next", 1);
+        assert_status(vcx, "4 dari 4");
+        click(vcx, third_line, 1);
+        assert_status(vcx, "4 hasil");
+        press(vcx, "find-next", 1);
+        assert_status(vcx, "3 dari 4");
+    }
+
+    /// AC T27: tombol di kolom cari. Klik cepat berturut-turut di panah dan
+    /// "Ganti" dihitung semua, di tombol lain sekali.
+    #[gpui_kit::test]
+    fn find_buttons_react_to_the_mouse(cx: &mut TestAppContext) {
+        let (_root, vcx, backend, _tmp) = editor_window(cx, "a.txt", "a a a a a a\n");
+        place(vcx, &backend, 0..0);
+        vcx.simulate_keystrokes("cmd-f a");
+        assert_status(vcx, "6 hasil");
+        for (button, status) in [("find-next", "3 dari 6"), ("find-previous", "6 dari 6")] {
+            for click_count in 1..=3 {
+                press(vcx, button, click_count);
+            }
+            assert_status(vcx, status);
+        }
+        press(vcx, "find-show-replace", 1);
+        vcx.simulate_input("a");
+        // Tepi kolom isian juga bagian dari kolomnya.
+        for (field, status) in [
+            ("find-field", "Tidak ada hasil"),
+            ("replace-field", "6 dari 6"),
+        ] {
+            let edge = vcx.debug_bounds(field).unwrap().origin + point(px(3.), px(3.));
+            click(vcx, edge, 1);
+            vcx.simulate_input("a");
+            assert_status(vcx, status);
+            if field == "find-field" {
+                vcx.simulate_keystrokes("backspace");
+            }
+        }
+        assert_eq!(text_of(vcx, &backend), "a a a a a a\n");
+        press(vcx, "find-next", 1);
+        for click_count in [1, 2] {
+            press(vcx, "replace-one", click_count);
+        }
+        assert_eq!(text_of(vcx, &backend), "aa aa a a a a\n");
+        for click_count in [1, 2] {
+            press(vcx, "replace-all", click_count);
+        }
+        assert_eq!(text_of(vcx, &backend), "aaaa aaaa aa aa aa aa\n");
+
+        // Klik kedua tidak mengenai baris atas file yang kini ada di sana.
+        let close = vcx.debug_bounds("find-close").unwrap().center();
+        click(vcx, close, 1);
+        drag(vcx, close, 6., 2);
+        assert!(vcx.debug_bounds("page-name").is_some());
+        assert!(typing_in_code(vcx));
+    }
+
+    /// Perintah editor di menu berlaku untuk file aktif, juga selama mengetik di
+    /// kolom cari.
+    #[gpui_kit::test]
+    fn menu_commands_work_while_searching(cx: &mut TestAppContext) {
+        let (root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "x\n");
+        let soft_wrap = |vcx: &mut VisualTestContext| {
+            root.read_with(vcx, |root, cx| root.editor_pane.read(cx).active_soft_wrap())
+        };
+        let before = soft_wrap(vcx).unwrap();
+        vcx.simulate_keystrokes("cmd-f");
+        vcx.dispatch_action(crate::ToggleSoftWrap);
+        assert_eq!(soft_wrap(vcx), Some(!before));
+    }
+
+    /// AC T27: menggeser mouse di kolom isian memilih teksnya. Hanya area kosong
+    /// di baris atas yang memindahkan window.
+    #[gpui_kit::test]
+    fn pressing_the_find_bar_does_not_move_the_window(cx: &mut TestAppContext) {
+        let (_root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "x\n");
+        vcx.simulate_keystrokes("cmd-alt-f");
+        for id in [
+            "find-field",
+            "find-case",
+            "find-previous",
+            "find-next",
+            "replace-field",
+            "replace-one",
+            "replace-all",
+        ] {
+            let position = vcx.debug_bounds(id).unwrap().center();
+            for click_count in [1, 2] {
+                drag(vcx, position, 6., click_count);
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    #[should_panic(expected = "not implemented")]
+    fn dragging_the_find_bar_moves_the_window(cx: &mut TestAppContext) {
+        let (root, vcx, _tmp) = project_window(cx, &["a.txt"]);
+        open_in_order(&root, vcx, &["a.txt"]);
+        vcx.simulate_keystrokes("cmd-f");
+        let close = vcx.debug_bounds("find-close").unwrap();
         drag(vcx, close.center() - point(px(60.), px(0.)), 6., 1);
     }
 }

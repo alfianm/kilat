@@ -41,6 +41,8 @@ mod tests {
             IconName::Folder,
             IconName::Search,
             IconName::TextSearch,
+            IconName::ArrowUp,
+            IconName::ArrowDown,
         ] {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "{path}");

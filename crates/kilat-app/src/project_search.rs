@@ -17,9 +17,9 @@ use std::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, TitleBar, VirtualListScrollHandle,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    button::Button,
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     tooltip::Tooltip,
     v_virtual_list,
 };
@@ -415,24 +415,13 @@ impl ProjectSearch {
         let theme = theme::active(cx);
         let colors = &theme.colors;
         let mark = Icon::new(IconName::TextSearch).size_4();
-        let field = h_flex()
+        let field = top_bar::field(&self.query, true, cx)
             .debug_selector(|| "search-field".into())
             .w(px(520.))
-            .min_w_0()
-            .h_8()
-            .pl(px(10.))
             .pr_1()
             .gap(px(2.))
-            .rounded_lg()
-            .border_1()
-            .border_color(hsla(colors.accent))
-            .bg(hsla(colors.sidebar))
-            .text_color(hsla(colors.strong))
-            // Menggeser mouse di sini memilih teks, bukan memindahkan window.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(Input::new(&self.query).appearance(false).h_6().px_0())
             .child(
-                option_button("project-case", "Case-sensitive", self.case_sensitive, cx)
+                top_bar::option_button("project-case", "Case-sensitive", self.case_sensitive, cx)
                     .icon(IconName::CaseSensitive)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.case_sensitive = !this.case_sensitive;
@@ -440,7 +429,7 @@ impl ProjectSearch {
                     })),
             )
             .child(
-                option_button("project-regex", "Regex", self.regex, cx)
+                top_bar::option_button("project-regex", "Regex", self.regex, cx)
                     .label(".*")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.regex = !this.regex;
@@ -657,30 +646,6 @@ impl ProjectSearch {
                     .child(StyledText::new(text).with_highlights(styles)),
             )
     }
-}
-
-/// Pilihan pencarian di dalam kolom isian.
-fn option_button(id: &'static str, label: &'static str, on: bool, cx: &App) -> Button {
-    let colors = &theme::active(cx).colors;
-    let (raised, hover) = (hsla(colors.raised), hsla(colors.guide));
-    let style = ButtonCustomVariant::new(cx);
-    let style = if on {
-        let style = style.color(raised).foreground(hsla(colors.strong));
-        style.hover(raised).active(raised)
-    } else {
-        style.hover(hover).active(hover)
-    };
-    Button::new(id)
-        .custom(style)
-        .flex_none()
-        .p_0()
-        .w(px(26.))
-        .h_6()
-        .rounded(px(5.))
-        .toggled(on)
-        .accessibility_label(label)
-        .tooltip(label)
-        .debug_selector(|| id.into())
 }
 
 /// Tinggi baris kode, sama dengan di editor.

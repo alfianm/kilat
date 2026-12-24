@@ -15,7 +15,7 @@ pub use backend::{
 pub use file::{
     HARD_LIMIT_BYTES, LoadError, LoadedFile, SaveError, disk_mtime, load_file, save_file,
 };
-pub use highlighter::{KilatHighlighter, SYNC_PARSE_MAX_BYTES, highlighter_factory};
+pub use highlighter::{KilatHighlighter, SYNC_PARSE_MAX_BYTES};
 pub use registry::register_languages;
 
 #[cfg(test)]
