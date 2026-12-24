@@ -2,6 +2,7 @@
 //! dikirim per file begitu ditemukan (streaming), bisa dibatalkan.
 
 use std::{
+    hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher},
     ops::Range,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -20,7 +21,7 @@ const MAX_LINE_CHARS: usize = 400;
 /// Paling banyak sekian karakter di antaranya mendahului kecocokan pertama.
 const MAX_CHARS_BEFORE: usize = 200;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LineMatch {
     /// Baris 0-based.
     pub line: u32,
@@ -30,6 +31,24 @@ pub struct LineMatch {
     pub text: String,
     /// Rentang byte setiap kecocokan di dalam `text`; yang pertama selalu ada.
     pub ranges: Vec<Range<usize>>,
+    /// Letak `text` di barisnya, dalam byte.
+    pub start: usize,
+    /// Hash seluruh barisnya, untuk mengenali baris yang sudah berubah.
+    pub hash: u64,
+}
+
+impl LineMatch {
+    /// Letak `text` di `line`, isi baris itu sekarang. `None` kalau isinya
+    /// berubah sejak pencarian.
+    pub fn place_in(&self, line: &str) -> Option<Range<usize>> {
+        (hash_line(line) == self.hash).then(|| self.start..self.start + self.text.len())
+    }
+}
+
+/// Akhir barisnya tidak ikut dihitung.
+fn hash_line(line: &str) -> u64 {
+    let line = line.trim_end_matches(['\n', '\r']);
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(line)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +205,8 @@ fn line_match(regex: &regex::Regex, line_number: u64, text: &str) -> Option<Line
         column,
         text: text[start..end].to_string(),
         ranges,
+        start,
+        hash: hash_line(text),
     })
 }
 
@@ -318,6 +339,28 @@ mod tests {
         let found = line_match(&indented, 1, "      let x;\n").unwrap();
         assert_eq!((found.text.as_str(), found.column), ("  let x;", 4));
         assert_eq!(&found.text[found.ranges[0].clone()], "  let");
+    }
+
+    /// AC T26: baris dikenali lagi di isi file yang sekarang, kecuali kalau
+    /// berubah, juga di luar bagian yang ditampilkan.
+    #[test]
+    fn changed_lines_are_not_found_again() {
+        let regex = SearchQuery::literal("needle").compile().unwrap();
+        let far = "é".repeat(500);
+        for line in ["\t  let needle = 1;", &format!("{far}needle{far}")] {
+            let found = line_match(&regex, 1, &format!("{line}\n")).unwrap();
+            for end in ["", "\n", "\r\n"] {
+                let place = found.place_in(&format!("{line}{end}")).unwrap();
+                assert_eq!(line[place], found.text);
+            }
+            for changed in [
+                format!(" {line}"),
+                format!("{line} "),
+                line.replace("needle", "noodle"),
+            ] {
+                assert_eq!(found.place_in(&changed), None, "{changed}");
+            }
+        }
     }
 
     #[test]

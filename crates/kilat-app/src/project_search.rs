@@ -3,6 +3,7 @@
 //! ditemukan. Enter atau klik membuka file di baris dan kolomnya.
 
 use std::{
+    collections::HashMap,
     ops::Range,
     path::PathBuf,
     rc::Rc,
@@ -30,7 +31,8 @@ use kilat_workspace::Workspace;
 
 use crate::{
     language_mark::language_mark,
-    theme::{self, hsla},
+    search_colors::{FileStyles, Styles, file_styles, overlay},
+    theme::{self, KilatTheme, hsla},
     top_bar,
 };
 
@@ -43,6 +45,11 @@ const NUMBER_MARGIN: f32 = 6.;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(250);
 /// Interval pengurasan hasil streaming ke UI.
 const DRAIN_INTERVAL: Duration = Duration::from_millis(16);
+/// Tanda bahwa akhir barisnya terpotong, sama dengan milik `truncate`.
+const ELLIPSIS: &str = "…";
+/// File yang diwarnai bersamaan. Lebih dari satu supaya file besar tidak menahan
+/// yang lain, tetapi sedikit karena file besar butuh ratusan MB selama dihitung.
+const COLOR_TASKS: usize = 2;
 
 actions!(project_search, [SelectNext, SelectPrevious, Dismiss]);
 
@@ -66,11 +73,18 @@ enum ResultRow {
 pub struct ProjectSearch {
     workspace: Option<Workspace>,
     respect_gitignore: bool,
+    max_highlight_bytes: u64,
     query: Entity<InputState>,
     regex: bool,
     case_sensitive: bool,
-    files: Vec<FileMatches>,
+    files: Vec<Arc<FileMatches>>,
     rows: Vec<ResultRow>,
+    /// Warna hasil per file; `None` selama dihitung.
+    colors: HashMap<usize, Option<FileStyles>>,
+    /// Nomor isi `colors`, naik setiap kali dikosongkan.
+    colors_version: usize,
+    /// File yang sedang dihitung, juga yang hasilnya sudah tidak dipakai.
+    color_tasks: usize,
     /// Hasil yang dibuka Enter: baris cocok, bukan judul file.
     selected: usize,
     searching: bool,
@@ -80,7 +94,7 @@ pub struct ProjectSearch {
     cancel: Arc<AtomicBool>,
     search_task: Option<Task<()>>,
     scroll: VirtualListScrollHandle,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<ProjectSearchEvent> for ProjectSearch {}
@@ -89,19 +103,30 @@ impl ProjectSearch {
     pub fn new(
         workspace: Option<Workspace>,
         respect_gitignore: bool,
+        max_highlight_bytes: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Cari di project"));
-        let subscription = cx.subscribe_in(&query, window, Self::on_query_event);
+        let subscriptions = [
+            cx.subscribe_in(&query, window, Self::on_query_event),
+            cx.observe_global::<KilatTheme>(|this, cx| {
+                this.forget_colors();
+                cx.notify();
+            }),
+        ];
         Self {
             workspace,
             respect_gitignore,
+            max_highlight_bytes,
             query,
             regex: false,
             case_sensitive: false,
             files: Vec::new(),
             rows: Vec::new(),
+            colors: HashMap::new(),
+            colors_version: 0,
+            color_tasks: 0,
             selected: 1,
             searching: false,
             truncated: false,
@@ -110,7 +135,7 @@ impl ProjectSearch {
             cancel: Arc::new(AtomicBool::new(false)),
             search_task: None,
             scroll: VirtualListScrollHandle::new(),
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -166,6 +191,7 @@ impl ProjectSearch {
         };
         self.files.clear();
         self.rows.clear();
+        self.forget_colors();
         // Hasil baru mulai dari baris pertama; diterapkan saat list-nya tampil.
         self.selected = 1;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -265,7 +291,57 @@ impl ProjectSearch {
         for line_ix in 0..file.lines.len() {
             self.rows.push(ResultRow::Line(file_ix, line_ix));
         }
-        self.files.push(file);
+        self.files.push(Arc::new(file));
+    }
+
+    /// Warnai file yang kodenya ada di baris `visible`, di background: teksnya
+    /// sudah tampil lebih dulu. Dipanggil di setiap frame.
+    fn color_visible(&mut self, visible: Range<usize>, cx: &mut Context<Self>) {
+        for row in visible {
+            let Some(&ResultRow::Line(ix, _)) = self.rows.get(row) else {
+                continue;
+            };
+            if self.color_tasks == COLOR_TASKS || self.colors.contains_key(&ix) {
+                continue;
+            }
+            self.color_tasks += 1;
+            self.colors.insert(ix, None);
+            let version = self.colors_version;
+            let file = self.files[ix].clone();
+            let max_bytes = self.max_highlight_bytes;
+            let theme = theme::active(cx);
+            let syntax = cx.theme().highlight_theme.clone();
+            cx.spawn(async move |this, cx| {
+                let styles = cx
+                    .background_executor()
+                    .spawn(async move { file_styles(&file, max_bytes, &theme, &syntax) })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.color_tasks -= 1;
+                    if version == this.colors_version {
+                        this.colors.insert(ix, Some(styles.unwrap_or_default()));
+                    }
+                    // Frame berikutnya juga memulai file yang belum mendapat giliran.
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Yang sedang dihitung dibuang saat selesai.
+    fn forget_colors(&mut self) {
+        self.colors.clear();
+        self.colors_version += 1;
+    }
+
+    /// Warna kode di `row`; kosong selama belum dihitung.
+    pub fn styles(&self, row: usize) -> Styles {
+        let Some(ResultRow::Line(file_ix, line_ix)) = self.rows.get(row) else {
+            return Styles::new();
+        };
+        let file = self.colors.get(file_ix).and_then(Option::as_ref);
+        file.map(|file| file.line(*line_ix)).unwrap_or_default()
     }
 
     /// Buka hasil di `row`; judul file membuka hasil pertamanya.
@@ -537,10 +613,7 @@ impl ProjectSearch {
         } else {
             (colors.gutter, colors.row_hover)
         };
-        // Lebar list di frame ini: sudah diketahui saat barisnya dibuat.
-        let width = self.scroll.bounds().size.width - code_left - px(20.);
-        let (text, ranges) = shown_text(line, width, window, cx);
-        let highlights = ranges.into_iter().enumerate().map(|(ix, range)| {
+        let matches = line.ranges.iter().enumerate().map(|(ix, range)| {
             let (background, color) = if selected && ix == 0 {
                 (colors.accent, theme.on_accent())
             } else {
@@ -551,8 +624,12 @@ impl ProjectSearch {
                 background_color: Some(hsla(background)),
                 ..Default::default()
             };
-            (range, style)
+            (range.clone(), style)
         });
+        let styles = overlay(&self.styles(ix), &matches.collect::<Styles>());
+        // Lebar list di frame ini: sudah diketahui saat barisnya dibuat.
+        let width = self.scroll.bounds().size.width - code_left - px(20.);
+        let (text, styles) = shown_text(line, styles, width, window, cx);
         h_flex()
             .id(("project-search-line", ix))
             .w_full()
@@ -577,7 +654,7 @@ impl ProjectSearch {
                     .debug_selector(|| format!("search-text-{ix}"))
                     .min_w_0()
                     .truncate()
-                    .child(StyledText::new(text).with_highlights(highlights)),
+                    .child(StyledText::new(text).with_highlights(styles)),
             )
     }
 }
@@ -626,40 +703,60 @@ fn measure(text: impl Into<SharedString>, window: &Window, cx: &App) -> ShapedLi
         .shape_line(text, cx.theme().mono_font_size, &[run], None)
 }
 
-/// Teks `line` dan rentang kecocokannya untuk kolom kode selebar `width`. Kalau
+/// Teks `line` dan `styles`-nya untuk kolom kode selebar `width`. Kalau
 /// kecocokan pertama akan jatuh di tepi kanan atau di luarnya, teksnya dimulai
 /// tidak jauh sebelum kecocokan itu.
 fn shown_text(
     line: &LineMatch,
+    styles: Styles,
     width: Pixels,
     window: &Window,
     cx: &App,
-) -> (String, Vec<Range<usize>>) {
-    let (mut text, mut ranges) = expand_tabs(&line.text, &line.ranges);
-    let Some(first) = ranges.first().cloned() else {
-        return (text, ranges);
-    };
-    let layout = measure(text.clone(), window, cx);
-    if layout.x_for_index(first.end) > width * 0.8 {
-        let left = layout.x_for_index(first.start) - width * 0.45;
-        // Di teks kanan-ke-kiri, huruf di kirinya bisa ada sesudahnya.
-        let start = layout.index_for_x(left).unwrap_or(0).min(first.start);
-        text.drain(..start);
-        for range in &mut ranges {
-            *range = range.start - start..range.end - start;
+) -> (SharedString, Styles) {
+    // Tab di tengah baris menjadi empat spasi: teks biasa tidak mengenal tab stop.
+    let mut text = line.text.replace('\t', "    ");
+    let place = |ix: usize| ix + 3 * line.text[..ix].matches('\t').count();
+    let mut start = 0;
+    if let Some(first) = line.ranges.first() {
+        let layout = measure(text.clone(), window, cx);
+        if layout.x_for_index(place(first.end)) > width * 0.8 {
+            let left = layout.x_for_index(place(first.start)) - width * 0.45;
+            // Di teks kanan-ke-kiri, huruf di kirinya bisa ada sesudahnya.
+            start = layout
+                .index_for_x(left)
+                .unwrap_or(0)
+                .min(place(first.start));
+            text.drain(..start);
         }
     }
-    (text, ranges)
-}
-
-/// Tab di tengah baris menjadi empat spasi: teks biasa tidak mengenal tab stop.
-fn expand_tabs(text: &str, ranges: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
-    let shift = |ix: usize| ix + 3 * text[..ix].matches('\t').count();
-    let ranges = ranges
-        .iter()
-        .map(|range| shift(range.start)..shift(range.end))
-        .collect();
-    (text.replace('\t', "    "), ranges)
+    // Dipotong di sini, bukan oleh `truncate`, yang lebih dulu membentuk seluruh
+    // teksnya: setiap pergantian warna di teks yang dibentuk itu mahal.
+    let whole = SharedString::from(text);
+    let mut text = whole.clone();
+    // Diukur dulu: `truncate_line` menjumlah lebar setiap huruf, padahal huruf
+    // yang digabung, seperti emoji berwarna kulit, lebih sempit dari jumlah itu.
+    if measure(whole.clone(), window, cx).width() > width {
+        let font = font(cx.theme().mono_font_family.clone());
+        let mut wrapper = cx
+            .text_system()
+            .line_wrapper(font, cx.theme().mono_font_size);
+        text = wrapper
+            .truncate_line(whole.clone(), width, ELLIPSIS, &[], TruncateFrom::End)
+            .0;
+    }
+    // Kelebihan yang kurang dari satu piksel tidak dipotong.
+    let end = match text == whole {
+        true => text.len(),
+        false => text.len() - ELLIPSIS.len(),
+    };
+    let styles = styles.into_iter().filter_map(|(range, style)| {
+        let [left, right] = [range.start, range.end].map(|ix| place(ix).saturating_sub(start));
+        // Tanda potongnya sewarna dengan huruf yang digantikannya.
+        let right = if right > end { text.len() } else { right };
+        (left < right && left <= end).then_some((left..right, style))
+    });
+    let styles = styles.collect();
+    (text, styles)
 }
 
 /// Keybinding lokal halaman pencarian. Esc ditangani window, supaya tetap
@@ -693,6 +790,7 @@ impl Render for ProjectSearch {
                         "project-search-rows",
                         Rc::new(sizes),
                         move |this, range, window, cx| {
+                            this.color_visible(range.clone(), cx);
                             range
                                 .map(|ix| this.render_row(ix, digits, window, cx))
                                 .collect::<Vec<_>>()
@@ -706,49 +804,107 @@ impl Render for ProjectSearch {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{TestAppContext, px};
+    use std::sync::Arc;
+
+    use gpui_apple::AppleTextSystem;
+    use gpui_kit::{
+        AppContext as _, Empty, HeadlessAppContext, HighlightStyle, TestAppContext, px, size,
+    };
     use kilat_search::LineMatch;
 
-    use super::{expand_tabs, measure, shown_text};
+    use super::{ELLIPSIS, measure, shown_text};
 
     /// AC T25: kecocokan pertama terlihat di lebar berapa pun. Kalau depannya
-    /// terpotong, sebagian teks sebelum kecocokan itu tetap terlihat.
+    /// terpotong, sebagian teks sebelum kecocokan itu tetap terlihat. AC T26:
+    /// setiap potongan teks tetap bergaya sama, dan yang di luar lebarnya tidak
+    /// ikut dibentuk.
     #[gpui_kit::test]
     fn long_lines_are_cut_around_the_match(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let vcx = cx.add_empty_window();
         for before in [0, 10, 30, 90, 200] {
-            let text = "é".repeat(before) + "\tneedle" + &"x".repeat(100) + "needle";
-            let found = text.match_indices("needle");
+            let texts = [
+                &("é".repeat(before) + "\t"),
+                "needle",
+                &("\t".to_owned() + &"x".repeat(100)),
+                "needle",
+                ";",
+            ];
+            // Bergaya sendiri-sendiri; `fade_out`-nya nomor potongannya.
+            let mut end = 0;
+            let pieces = texts.iter().enumerate().map(|(ix, text)| {
+                let start = end;
+                end += text.len();
+                let style = HighlightStyle {
+                    fade_out: Some(ix as f32),
+                    ..Default::default()
+                };
+                (start..end, style)
+            });
+            let pieces: Vec<_> = pieces.collect();
             let line = LineMatch {
-                line: 0,
-                column: 0,
-                ranges: found.map(|(ix, found)| ix..ix + found.len()).collect(),
-                text,
+                text: texts.concat(),
+                ranges: vec![pieces[1].0.clone(), pieces[3].0.clone()],
+                ..Default::default()
             };
-            let whole = expand_tabs(&line.text, &line.ranges).0;
-            for width in [120., 300., 800.] {
+            let whole = line.text.replace('\t', "    ");
+            // GPUI membiarkan teks yang kelebihannya kurang dari satu piksel.
+            let fits = vcx.update(|window, cx| measure(whole.clone(), window, cx).width());
+            let widths = [120., 300., 800., 2000.].map(px);
+            for width in widths
+                .into_iter()
+                .chain([-0.5, 0., 0.5, 1.5].map(|it| fits - px(it)))
+            {
                 vcx.update(|window, cx| {
-                    let width = px(width);
-                    let (text, ranges) = shown_text(&line, width, window, cx);
-                    let shown: Vec<_> = ranges.iter().map(|range| &text[range.clone()]).collect();
-                    assert_eq!(shown, ["needle"; 2]);
-                    let first = &ranges[0];
+                    let (text, styles) = shown_text(&line, pieces.clone(), width, window, cx);
                     let layout = measure(text.clone(), window, cx);
-                    let [left, right] = [first.start, first.end].map(|ix| layout.x_for_index(ix));
-                    let step = format!("{before} huruf, lebar {width}: {left} sampai {right}");
-                    assert!(right <= width, "{step}");
-                    assert!(text == whole || left > width * 0.25, "{step}");
+                    let step = format!("{before} huruf, lebar {width}: {text}");
+                    let shown = text.strip_suffix(ELLIPSIS).unwrap_or(&text);
+                    assert!(whole.contains(shown), "{step}");
+                    assert_eq!(shown.len() == text.len(), whole.ends_with(shown), "{step}");
+                    assert!(layout.width() < width + px(1.), "{step}");
+                    // Spasi di depan tanda potong, paling banyak satu tab, dibuang.
+                    let full = layout.width() > width - px(60.);
+                    assert!(full || shown.len() == text.len(), "{step}");
+
+                    let mut end = 0;
+                    for (range, style) in &styles {
+                        assert_eq!(range.start, end, "{step}");
+                        end = range.end;
+                        let piece = texts[style.fade_out.unwrap() as usize].replace('\t', "    ");
+                        let shown = text[range.clone()].trim_end_matches(ELLIPSIS);
+                        assert!(piece.contains(shown), "{step}");
+                    }
+                    assert_eq!(end, text.len(), "{step}");
+                    let first = styles.iter().find(|(_, style)| style.fade_out == Some(1.));
+                    let first = first.unwrap().0.clone();
+                    assert_eq!(&text[first.clone()], "needle", "{step}");
+                    let left = layout.x_for_index(first.start);
+                    assert!(whole.starts_with(shown) || left > width * 0.25, "{step}");
                 });
             }
         }
     }
 
+    /// Huruf yang digabung, seperti emoji berwarna kulit, lebih sempit daripada
+    /// jumlah lebar bagian-bagiannya. Hanya CoreText asli yang menggabungkannya.
     #[test]
-    fn tabs_move_the_ranges_after_them() {
-        let (text, ranges) = expand_tabs("a\tb\tc", &[0..1, 2..3, 3..5]);
-        assert_eq!(text, "a    b    c");
-        let shown: Vec<_> = ranges.into_iter().map(|range| &text[range]).collect();
-        assert_eq!(shown, ["a", "b", "    c"]);
+    fn text_that_fits_is_not_cut() {
+        let mut cx = HeadlessAppContext::new(Arc::new(AppleTextSystem::new()));
+        cx.update(gpui_kit::init);
+        let window = cx
+            .open_window(size(px(100.), px(100.)), |_, cx| cx.new(|_| Empty))
+            .unwrap();
+        for text in ["👋🏻 needle", "🇮🇩 needle", "e\u{301} needle"] {
+            let line = LineMatch {
+                text: text.into(),
+                ..Default::default()
+            };
+            let shown = cx.update_window(window.into(), |_, window, cx| {
+                let width = measure(text, window, cx).width();
+                shown_text(&line, Vec::new(), width, window, cx).0
+            });
+            assert_eq!(shown.unwrap(), text);
+        }
     }
 }

@@ -90,7 +90,7 @@ pub struct MainWindowInit {
 pub struct KilatWindow {
     workspace: Option<Workspace>,
     pub(crate) file_tree: Entity<FileTreeView>,
-    project_search: Entity<ProjectSearch>,
+    pub(crate) project_search: Entity<ProjectSearch>,
     /// Halaman Cari di project tampil menggantikan halaman file.
     search_open: bool,
     /// File terakhir yang diminta user sejak halaman pencarian dibuka.
@@ -167,9 +167,16 @@ impl KilatWindow {
         cx.on_next_frame(window, move |_, _, _| log_startup(started));
 
         let file_tree = cx.new(|cx| FileTreeView::new(init.workspace.clone(), cx));
-        let respect_gitignore = init.settings.files.respect_gitignore;
-        let project_search =
-            cx.new(|cx| ProjectSearch::new(init.workspace.clone(), respect_gitignore, window, cx));
+        let files = &init.settings.files;
+        let project_search = cx.new(|cx| {
+            ProjectSearch::new(
+                init.workspace.clone(),
+                files.respect_gitignore,
+                files.max_highlight_bytes,
+                window,
+                cx,
+            )
+        });
         let editor_pane = cx.new(|_| {
             EditorPane::new(PaneConfig {
                 options: editor_options(&init.settings),
@@ -2819,6 +2826,164 @@ mod tests {
         assert_eq!(row(vcx, "search-row", 0), first);
         let selected = root.read_with(vcx, |root, cx| root.project_search.read(cx).selected());
         assert_eq!(selected, 1);
+    }
+
+    /// Jalankan tugas satu per satu sampai hasil pertama tergambar.
+    /// `advance_clock` tidak dipakai karena menjalankan semua tugas yang siap.
+    fn first_result(vcx: &mut VisualTestContext) {
+        let dispatcher = vcx.executor().dispatcher().clone();
+        let scheduler = dispatcher.as_test().unwrap().scheduler();
+        while vcx.debug_bounds("search-row-1").is_none() {
+            assert!(vcx.executor().tick() || scheduler.advance_clock_to_next_timer());
+        }
+    }
+
+    /// Warna kode di baris hasil `ix`.
+    fn result_styles(
+        root: &Entity<KilatWindow>,
+        vcx: &mut VisualTestContext,
+        ix: usize,
+    ) -> Vec<(std::ops::Range<usize>, Option<gpui_kit::Hsla>)> {
+        root.read_with(vcx, |root, cx| {
+            let styles = root.project_search.read(cx).styles(ix).into_iter();
+            styles.map(|(range, style)| (range, style.color)).collect()
+        })
+    }
+
+    /// AC T26: teks hasil tampil dulu tanpa warna, lalu hanya file yang terlihat
+    /// yang diwarnai.
+    #[gpui_kit::test]
+    fn visible_results_are_colored_after_they_appear(cx: &mut TestAppContext) {
+        let names: Vec<_> = (0..200).map(|ix| format!("f{ix:03}.rs")).collect();
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let (root, vcx, tmp) = project_window(cx, &names);
+        for name in &names {
+            fs::write(tmp.path().join(name), "fn needle() {}\n").unwrap();
+        }
+        // Setiap file: satu judul, lalu satu hasil.
+        let results = || (1..400).step_by(2);
+        let colored = |vcx: &mut VisualTestContext| {
+            let colored = results().filter(|ix| !result_styles(&root, vcx, *ix).is_empty());
+            colored.collect::<Vec<_>>()
+        };
+        let shown = |vcx: &mut VisualTestContext| {
+            let shown = results().filter(|ix| {
+                vcx.debug_bounds(format!("search-row-{ix}").leak())
+                    .is_some()
+            });
+            shown.collect::<Vec<_>>()
+        };
+        vcx.simulate_keystrokes("cmd-shift-f");
+        vcx.simulate_input("needle");
+        first_result(vcx);
+        assert!(colored(vcx).is_empty());
+        // Paling banyak dua file dihitung bersamaan, juga kalau pencariannya
+        // diganti sebelum selesai.
+        let dispatcher = vcx.executor().dispatcher().clone();
+        let scheduler = dispatcher.as_test().unwrap().scheduler();
+        let mut most = 0;
+        for _ in 0..5 {
+            root.update(vcx, |root, cx| {
+                let search = &root.project_search;
+                search.update(cx, |search, cx| search.start_search(Default::default(), cx));
+            });
+            first_result(vcx);
+            for _ in 0..10 {
+                scheduler.tick();
+                most = most.max(scheduler.pending_task_counts().1);
+            }
+        }
+        assert!((1..=2).contains(&most), "{most} file dihitung bersamaan");
+        settle(vcx);
+        let top = shown(vcx);
+        assert!((5..20).contains(&top.len()));
+        assert_eq!(colored(vcx), top);
+
+        // Lompat ke hasil terakhir: yang di antaranya tidak ikut dihitung.
+        vcx.simulate_keystrokes("up");
+        settle(vcx);
+        let bottom = shown(vcx);
+        assert_eq!(bottom.last(), Some(&399));
+        assert_eq!(colored(vcx), [top, bottom].concat());
+    }
+
+    /// AC T26: warna pencarian atau tema sebelumnya tidak dipakai lagi, juga
+    /// yang masih dihitung saat penggantinya datang.
+    #[gpui_kit::test]
+    fn new_searches_and_themes_drop_the_old_colors(cx: &mut TestAppContext) {
+        // Lebih banyak dari yang dihitung bersamaan.
+        let names = ["a.rs", "b.rs", "c.rs"];
+        let (root, vcx, tmp) = project_window(cx, &names);
+        for name in names {
+            fs::write(tmp.path().join(name), "// satu\nfn dua() {}\n").unwrap();
+        }
+        let mut settings = Settings::default();
+        let mut brackets = |vcx: &mut VisualTestContext, color: &str| {
+            settings.theme.bracket_colors = vec![color.into()];
+            let theme = crate::theme::load(&settings, None);
+            vcx.update(|_, cx| crate::theme::apply(&theme, cx));
+            Some(crate::theme::hsla(theme.bracket_color(0)))
+        };
+        for finished in [true, false] {
+            let first = brackets(vcx, "#111111");
+            let wait = |vcx: &mut VisualTestContext| match finished {
+                true => settle(vcx),
+                false => first_result(vcx),
+            };
+            vcx.simulate_keystrokes("cmd-shift-f");
+            vcx.simulate_input("satu");
+            wait(vcx);
+            vcx.simulate_keystrokes("cmd-a");
+            vcx.simulate_input("dua");
+            settle(vcx);
+            // Warna `(` di hasil setiap file.
+            let colors = |vcx: &mut VisualTestContext| {
+                [1, 3, 5].map(|row| {
+                    let mut styles = result_styles(&root, vcx, row).into_iter();
+                    styles.find(|(range, _)| *range == (6..7))?.1
+                })
+            };
+            assert_eq!(colors(vcx), [first; 3], "selesai: {finished}");
+
+            vcx.simulate_keystrokes("cmd-a");
+            vcx.simulate_input("fn");
+            wait(vcx);
+            // Dua kali: yang pertama masih dihitung saat yang kedua datang.
+            brackets(vcx, "#222222");
+            let last = brackets(vcx, "#333333");
+            settle(vcx);
+            assert_eq!(colors(vcx), [last; 3], "selesai: {finished}");
+            vcx.simulate_keystrokes("escape");
+        }
+    }
+
+    /// AC T26: file di atas `max_highlight_bytes` tampil tanpa warna.
+    #[gpui_kit::test]
+    fn large_files_have_plain_results(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::bind_global_keys(&Keymap::default(), cx));
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("a.rs"), "fn needle() {}\n").unwrap();
+        for (limit, colored) in [(15, true), (14, false)] {
+            let mut settings = Settings::default();
+            settings.files.max_highlight_bytes = limit;
+            let (root, vcx) = open_kilat(
+                cx,
+                MainWindowInit {
+                    workspace: Some(Workspace::open(tmp.path(), true).unwrap()),
+                    files: Vec::new(),
+                    settings,
+                    drafts: None,
+                    config_dir: None,
+                    watch_files: false,
+                    started: Instant::now(),
+                },
+            );
+            vcx.run_until_parked();
+            search(vcx, "needle");
+            assert!(vcx.debug_bounds("search-text-1").is_some());
+            assert_eq!(!result_styles(&root, vcx, 1).is_empty(), colored);
+        }
     }
 
     /// AC T25: klik ganda di tombol tutup dihitung sekali. Klik keduanya tidak

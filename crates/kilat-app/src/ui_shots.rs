@@ -96,18 +96,15 @@ pub(crate) fn start_app(settings: &Settings) -> (HeadlessAppContext, KilatThemeD
     (cx, theme)
 }
 
-/// Buka window utama dengan `FOLDERS` terbuka di tree dan `FILES` di daftar
-/// Terbuka.
-pub(crate) fn open_project(
+/// Buka window utama di `project`.
+pub(crate) fn open_window(
     project: &Path,
     settings: Settings,
     cx: &mut HeadlessAppContext,
 ) -> (AnyWindowHandle, Entity<KilatWindow>) {
-    let workspace = Workspace::open(project, true).unwrap();
-    let project = workspace.root().to_path_buf();
-    let (window, view) = cx.update(|cx| {
+    let opened = cx.update(|cx| {
         let init = MainWindowInit {
-            workspace: Some(workspace),
+            workspace: Some(Workspace::open(project, true).unwrap()),
             files: Vec::new(),
             settings,
             drafts: None,
@@ -118,6 +115,18 @@ pub(crate) fn open_project(
         root::open_main_window(init, cx).unwrap()
     });
     cx.run_until_parked();
+    opened
+}
+
+/// Buka window utama dengan `FOLDERS` terbuka di tree dan `FILES` di daftar
+/// Terbuka.
+pub(crate) fn open_project(
+    project: &Path,
+    settings: Settings,
+    cx: &mut HeadlessAppContext,
+) -> (AnyWindowHandle, Entity<KilatWindow>) {
+    let (window, view) = open_window(project, settings, cx);
+    let project = Workspace::open(project, true).unwrap().root().to_path_buf();
     for folder in FOLDERS {
         cx.update(|cx| {
             let tree = view.read(cx).file_tree.clone();
@@ -312,6 +321,18 @@ fn draw_search(project: &Path, query: &'static str, window_size: Size<Pixels>, o
         .iter()
         .any(|y| page.clone().any(|x| is(x, *y, theme.colors.accent)));
     assert!(match_shown, "kecocokan tidak terlihat di {}", out.display());
+    // Kodenya berwarna. Tanda bahasa di judul file, yang ada di sebelah kirinya,
+    // juga memakai warna token.
+    let code = page.start + 2 * 40..page.end;
+    let colors = [
+        theme.color(Scope::Operator),
+        theme.bracket_color(0),
+        theme.colors.match_text,
+    ];
+    for color in colors {
+        let shown = (88..image.height()).any(|y| code.clone().any(|x| is(x, y, color)));
+        assert!(shown, "{color} tidak ada di hasil {}", out.display());
+    }
     // Yang menyala di sidebar adalah "Cari di project", bukan file aktif, yang
     // ada di baris keempat daftar Terbuka.
     let active_file = 44 + 2 * 28 + 40 + 3 * 28;

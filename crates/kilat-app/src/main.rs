@@ -14,6 +14,7 @@ mod open;
 mod project_search;
 mod quick_open;
 mod root;
+mod search_colors;
 mod theme;
 mod top_bar;
 #[cfg(test)]

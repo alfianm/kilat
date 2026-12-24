@@ -40,20 +40,21 @@ pub struct Decoration {
 }
 
 impl Decoration {
+    pub fn style(&self) -> HighlightStyle {
+        HighlightStyle {
+            color: self.color,
+            background_color: self.background,
+            underline: self.underline.map(|color| UnderlineStyle {
+                thickness: px(1.),
+                color: Some(color),
+                wavy: false,
+            }),
+            ..Default::default()
+        }
+    }
+
     fn to_text_decoration(&self) -> TextDecoration {
-        TextDecoration::new(
-            self.range.clone(),
-            HighlightStyle {
-                color: self.color,
-                background_color: self.background,
-                underline: self.underline.map(|color| UnderlineStyle {
-                    thickness: px(1.),
-                    color: Some(color),
-                    wavy: false,
-                }),
-                ..Default::default()
-            },
-        )
+        TextDecoration::new(self.range.clone(), self.style())
     }
 }
 

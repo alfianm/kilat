@@ -4,7 +4,7 @@
 
 Status: disetujui (2026-12-23)
 Keterangan: rencana T20–T31 disetujui user, dikerjakan satu task lalu berhenti untuk diperiksa. v1 (T1–T19) selesai dibangun; menunggu G2 (pemakaian harian) dan T5b (ukur scroll di layar aktif)
-Terakhir diupdate: 2026-12-23
+Terakhir diupdate: 2026-12-24
 
 ## Goal
 
@@ -254,12 +254,17 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 1j15m, review 19m, perbaikan 27m, re-review 52m; total 2j53m (terukur 10380s) — aktif ~1862s, jeda 1672s, tidak diketahui 8617s
-- [ ] **T26. Warna sintaks di hasil pencarian** (M)
+- [x] **T26. Warna sintaks di hasil pencarian** (M)
   - AC1: warna tiap baris hasil sama dengan di editor, karena dihitung dari seluruh isi file di background, hanya untuk file yang terlihat di layar
   - AC2: teks hasil tampil dulu tanpa warna; menggulir 10.000 hasil: frame terlama < 16 ms
   - AC3: file di atas `max_highlight_bytes`, file tanpa bahasa, dan baris yang isinya berubah sejak pencarian tampil tanpa warna
   - Verifikasi: dasar + perf
   - Depends on: T25
+  <details><summary>3 verifikasi lulus · review lulus · 10 file</summary><pre>
+  - Bukti: {"head":"dafb259a7a22c0249d214838562e06b0ec2b6509","checks":{"script/verify.sh":{"outcome":"pass","result":"213 lulus, 0 gagal, 4 diabaikan; fmt, clippy, dan build release lulus","at":"2026-12-23T23:57:36Z"},"script/perf-tests.sh":{"outcome":"pass","result":"Mesin tenang, kode yang sama: gulir hasil maks 10,25 ms (06:04) dan 10,31 ms (Reviewer), ketik 8,34 ms, highlight 74 ms. Dua ulangan sesudahnya gagal di batas waktu kilat-syntax dan kilat-editor karena sesi lain memakai CPU penuh","at":"2026-12-23T23:57:36Z"},"cargo test -p kilat-app -- --ignored ui_shots":{"outcome":"pass","result":"1 lulus; gambar cari-640x400 dan cari-1280x800 dilihat","at":"2026-12-23T23:57:37Z"}},"review":{"tree":"97a9ca0e40f2d9d9ca0daadfa5c7d286bdc960fa","verdict":"pass","note":"Re-review 2/2: 0 blocker, AC1-AC3 lulus. Sisa hanya saran kecil: teks dengan emoji tertentu bisa melebihi kolom sampai 9 px tanpa tanda potong, batas GPUI","files":["crates/kilat-app/src/frame_time.rs","crates/kilat-app/src/main.rs","crates/kilat-app/src/project_search.rs","crates/kilat-app/src/root.rs","crates/kilat-app/src/search_colors.rs","crates/kilat-app/src/ui_shots.rs","crates/kilat-editor/src/backend.rs","crates/kilat-search/src/project.rs","docs/BASELINE_SCROLL.md","script/perf-tests.sh"],"at":"2026-12-23T23:57:37Z"}}
+  </pre></details>
+
+  - Durasi: dev 1j47m, review 24m, perbaikan 17m, re-review 29m; total 2j57m (terukur 10620s) — aktif ~19s, jeda 0s, tidak diketahui 39028s
 - [ ] **T27. Cari dan ganti di baris atas** (S)
   - AC1: Cmd+F dan Cmd+Option+F mengganti isi baris atas tanpa menggeser kode di lebar 1280 px; di 640 px kolom ganti turun ke baris kedua
   - AC2: hasil aktif berlatar aksen, hasil lain `match`; "1 dari 21", "Tidak ada hasil", dan pesan regex salah terlihat
@@ -300,26 +305,28 @@ Gagal tanpa perubahan kode terkait, lalu lulus saat dijalankan ulang sendirian. 
 
 - 2026-12-23 `highlight_10k_lines_under_100ms` dan `brackets_10k_lines_under_100ms`: melewati batas 100 ms saat mesin sibuk (100–138 ms; highlight sendirian 76–87 ms). Jangan menjalankan perintah lain bersamaan dengan `script/verify.sh`. Area: `kilat-syntax`.
 - 2026-12-23 `external_change_is_reported_quickly`: 2,75 detik dari batas 200 ms saat review T21; sendirian lulus dengan 65 ms. Area: `kilat-workspace`.
+- 2026-12-23 `typing_frame_time` dan `search_frame_time`: 16,5 dan 24 ms dari batas 16 ms sesudah kompilasi panjang, karena MacBook Air ini tanpa kipas dan CPU turun dari 3,1 ke 2 GHz; setelah 90 detik tanpa beban 8,3 dan 10,5 ms. Area: `kilat-app`.
+- 2026-12-24 `scroll_frame`: "buka + highlight" 100,1 ms dari batas 100 ms dan ketik 22,8 ms dari batas 16 ms saat sesi lain memakai CPU penuh (Playwright, compile Swift); di mesin tenang 84,6 dan 4,2 ms. Area: `kilat-editor`.
 
 ## Kandidat task
 
 Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 
-- 2026-12-23 (dari perencanaan T20): `editor.line_height` di `settings.toml` dibaca dan divalidasi, tetapi tidak dipakai editor; mengubahnya tidak berpengaruh.
+- 2026-12-23 (dari perencanaan T20 dan T20, Reviewer): Yang tidak dipakai: `editor.line_height` di `settings.toml` dibaca dan divalidasi tetapi tidak berpengaruh, dan dependency `tracing` di `kilat-syntax` (Cargo memberi peringatan)
 - 2026-12-23 (dari perencanaan T20): dokumen ini melewati 300 baris; padatkan Log keputusan T1–T19.
 - 2026-12-23 (dari T20, Reviewer): Reviewer T20: urutan tab saat membuka beberapa file sekaligus (argumen CLI, Finder, Cmd+O) mengikuti urutan selesai dimuat, bukan urutan yang diminta. Relevan untuk daftar Terbuka di T24
 - 2026-12-23 (dari T20 dan T21, Reviewer): Batas waktu di `kilat-syntax/tests/perf.rs` dan `external_change_is_reported_quickly` gagal saat mesin sibuk. Usul: periksa hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
-- 2026-12-23 (dari T20, Reviewer): Dependency `tracing` di `kilat-syntax` tidak dipakai; Cargo memberi peringatan
 - 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: `guide` jatuh ke `border` (One Dark Pro 1,13:1), dan tema terang tanpa `editor.foreground` mendapat #D4D4D4. Usul: `tree.indentGuidesStroke`, bawaan menurut `type`, `tokenColors` tanpa scope
 - 2026-12-23 (dari T23 dan T25, Reviewer): Ketikan hilang karena fokusnya di window, bug lama: setelah klik area kosong baris atas, dan di file yang dibuka setelah semua file ditutup dengan find bar tampil. Usul: kembalikan fokus ke editor
 - 2026-12-23 (dari T23, Reviewer): Penjaga klik ganda baris atas juga menahan klik sah di tombol yang sama dalam 0,5 detik (posisi, Esc, posisi lagi). Usul saat T28: teruskan tekanan yang mendarat di tombol, tahan hanya yang mendarat di tempat lain
 - 2026-12-23 (dari T24, Reviewer): Kolom cari tetap mencari di file lama, sudah ada sebelum T24: saat file aktif di tengah daftar ditutup atau preview diganti preview lain, `activate` hanya membandingkan indeks. Usul: bandingkan ID dokumen, bersama T27
-- 2026-12-23 (dari T24, Reviewer): Garis pembatas 1 px (#181A1F) antara sidebar dan halaman memutus baris aktif dari halaman kode, sedangkan mockup tidak punya garis. Usul: hilangkan lewat `with_handle_appearance`, area gesernya tetap
-- 2026-12-23 (dari T24, Reviewer): Folder pada nama kembar dibatasi separuh baris walaupun masih ada ruang kosong, dan di sidebar 160 px namanya hampir hilang (`i...`). Kosmetik. Usul: batas separuh hanya kalau keduanya tidak muat
-- 2026-12-23 (dari T25, Reviewer): Hasil pencarian tidak diperbarui saat file berubah (Enter kini membuka hasil), hilang di setiap ketikan, dan urutan filenya bisa berubah. Usul bersama T26: cari ulang lewat watcher, tahan hasil lama, urutkan menurut path
+- 2026-12-23 (dari T24, Reviewer): Kosmetik sidebar: garis pembatas 1 px memutus baris aktif dari halaman kode, tidak ada di mockup (usul `with_handle_appearance`); folder pada nama kembar dibatasi separuh baris walaupun masih ada ruang, dan di sidebar 160 px hampir hilang (usul: batas separuh hanya kalau keduanya tidak muat)
+- 2026-12-23 (dari T25 dan T26, Reviewer): Hasil pencarian dan warnanya tidak diperbarui saat file berubah, hilang di setiap ketikan, dan urutan filenya bisa berubah. Usul: cari ulang lewat watcher, tahan hasil lama, urutkan menurut path
 - 2026-12-23 (dari T25, Reviewer): Cmd+W di halaman pencarian menutup file aktif di daftar Terbuka yang sedang tidak tampil, bukan halamannya, seperti sebelum T25. Putuskan bersama user
 - 2026-12-23 (dari T25, Reviewer): Membuka hasil yang jauh di kanan (misalnya kolom 606) tidak menggulir editor ke samping: kursornya benar, tetapi di luar layar. Sudah ada sebelum T25
 - 2026-12-23 (dari T25, Reviewer): Palet Cari file, usul bersama T28: Tab membawa fokus keluar dari palet (Esc lalu tidak menutupnya), dan huruf yang diketik sebelum file pilihan tampil masuk ke file lama (0–81 ms di log app; sebelum T25 hurufnya hilang)
+- 2026-12-24 (dari T26, Reviewer): Prioritas tinggi, bug lama editor: sekitar sepertiga kurung kehilangan warna kedalamannya (AC T9), karena `combine_highlights` memilih sembarang antara warna token dan kurung. Usul: gabungkan di `KilatHighlighter`, seperti `overlay`
+- 2026-12-24 (dari T26, Reviewer): Kinerja: `kilat_syntax::brackets` kuadratik di file yang gagal diurai (JS 2 MB: 21 detik) dan menahan warna hasil lain; usul `HashSet`. Baris penuh token lambat di editor (SQL 70 ms per layar), karena GPUI membuat font per warna
 
 ## Log keputusan
 
@@ -414,6 +421,13 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-23 (T25): Kolom nomor hasil (T25, disetujui user): lebarnya dihitung seperti di editor, bukan 44 + 20 px. Satu lebar untuk semua hasil; bergeser satu digit dari kode kalau jumlah baris filenya lebih banyak digit
 - 2026-12-23 (T25): Enter di kolom pencarian (T25, AC4) membuka hasil terpilih; sebelumnya mengulang pencarian. Hasil dan gulirannya bertahan saat halamannya dibuka lagi
 - 2026-12-23 (T25): Baris panjang (T25): `line_match` menyimpan paling banyak 200 huruf sebelum kecocokan pertama, lalu halaman memotong lagi menurut lebar window
+- 2026-12-24 (T26): Warna hasil: dihitung dari seluruh isi file saat barisnya terlihat, paling banyak dua file sekaligus, dan dibuang saat pencarian atau tema berganti. Baris yang berubah sesudah diwarnai tetap berwarna menurut teks yang tampil
+- 2026-12-24 (T26): Baris yang berubah sejak pencarian (AC3) dikenali dari hash seluruh barisnya, yang dicatat saat mencari: teks hasil hanya potongannya, jadi tanpa hash itu perubahan di luar potongannya tidak ketahuan
+- 2026-12-24 (T26): Kurung di hasil (AC1) selalu memakai warna kedalamannya lewat `overlay` sendiri. Editor memakai `combine_highlights` GPUI, yang memilih salah satu warna secara sembarang, jadi sebagian kurungnya berbeda dari hasil (Kandidat)
+- 2026-12-24 (T26): Gaya hasil disimpan sebagai letak dan nomor gaya: 10.000 hasil di 250 file JS padat memakai 37 MB, bukan 656 MB
+- 2026-12-24 (T26): Teks hasil dipotong selebar kolomnya sebelum dibentuk, karena GPUI membuat font baru di setiap pergantian warna. Ditolak: menggambar huruf sendiri dan menjatah pewarnaan per frame
+- 2026-12-24 (T26): Batas yang diketahui (AC2): kalau semua baris yang tampil penuh token pendek, lompatan satu layar per frame melewati 16 ms (SQL padat median 20,5 ms; 300 px per frame maks 10,3 ms). Editor butuh 70-81 ms untuk isi padat
+- 2026-12-24 (T26): `search_frame_time`: semua barisnya berbeda, karena GPUI menyimpan bentuk teks yang sama, dan setiap frame memakai waktu tercepat dari tiga ulangan, karena proses lain hanya bisa menambah waktunya
 
 ## Perubahan
 
