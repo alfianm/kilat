@@ -1,6 +1,6 @@
-//! Gambar window utama, daftar Terbuka, tree, halaman pencarian, dan kolom cari
-//! di file ke `target/ui-shots` untuk memeriksa tampilan tanpa merekam layar
-//! (T20).
+//! Gambar window utama, daftar Terbuka, tree, halaman kosong, halaman
+//! pencarian, dan kolom cari di file ke `target/ui-shots` untuk memeriksa
+//! tampilan tanpa merekam layar (T20).
 //!
 //! GPUI menggambar isi window dengan Metal ke tekstur, bukan ke layar, dan
 //! teksnya memakai CoreText asli. Saat membaca gambarnya, ingat bahwa:
@@ -30,7 +30,7 @@ use kilat_theme::{Rgba, Theme as KilatThemeData};
 use kilat_workspace::Workspace;
 
 use crate::{
-    Find, FindInProject, FindReplace, QuickOpenFile, ToggleSidebar,
+    CloseTab, Find, FindInProject, FindReplace, QuickOpenFile, ToggleSidebar,
     assets::AppAssets,
     file_tree::FileTreeView,
     fonts,
@@ -82,6 +82,13 @@ fn ui_shots() {
         let window_size = size(px(width.into()), px(height.into()));
         draw_notices(&project, window_size, &out);
     }
+    for (width, height) in [SIZES[1], SIZES[0]] {
+        let window_size = size(px(width.into()), px(height.into()));
+        for (name, project) in [("tanpa-folder", None), ("tanpa-file", Some(&*project))] {
+            let out = dir.join(format!("{name}-{width}x{height}.png"));
+            draw_empty(project, window_size, &out);
+        }
+    }
     for ((width, height), query, name) in [
         (SIZES[1], "", "palet-terakhir"),
         (SIZES[1], "order", "palet-cari"),
@@ -131,9 +138,18 @@ pub(crate) fn open_window(
     settings: Settings,
     cx: &mut HeadlessAppContext,
 ) -> (AnyWindowHandle, Entity<KilatWindow>) {
+    let workspace = Workspace::open(project, true).unwrap();
+    open_workspace(Some(workspace), settings, cx)
+}
+
+fn open_workspace(
+    workspace: Option<Workspace>,
+    settings: Settings,
+    cx: &mut HeadlessAppContext,
+) -> (AnyWindowHandle, Entity<KilatWindow>) {
     let opened = cx.update(|cx| {
         let init = MainWindowInit {
-            workspace: Some(Workspace::open(project, true).unwrap()),
+            workspace,
             files: Vec::new(),
             settings,
             drafts: None,
@@ -462,6 +478,65 @@ fn draw_notices(project: &Path, window_size: Size<Pixels>, out: &Path) {
         let rows = (0..image.height()).filter(|y| is(left + 2 * 8, *y, theme.colors.raised));
         let rows = rows.count();
         assert!((170..=176).contains(&rows), "{rows} di {}", out.display());
+    }
+}
+
+/// Halaman kosong tanpa folder, atau di `project` sesudah satu-satunya file yang
+/// terbuka ditutup.
+fn draw_empty(project: Option<&Path>, window_size: Size<Pixels>, out: &Path) {
+    let settings = Settings::default();
+    let (mut cx, theme) = start_app(&settings);
+    let workspace = project.map(|project| Workspace::open(project, true).unwrap());
+    let file = workspace.as_ref().map(|ws| ws.root().join(FILES[3]));
+    let (window, view) = open_workspace(workspace, settings, &mut cx);
+    if let Some(file) = file {
+        open_file(file, window, &view, &mut cx);
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_action(Box::new(CloseTab), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    resize(window, window_size, &mut cx);
+    let image = cx.capture_screenshot(window).unwrap();
+    image.save(out).unwrap();
+    let is = |x, y, color: Rgba| image.get_pixel(x, y).0 == [color.r, color.g, color.b, 255];
+    // Kotak petir 52 px dan tombol 36 px, 64 px dari tepi kiri halaman. Di
+    // sebelah kiri isinya, 13 px dari tepi, warnanya utuh.
+    let (page, boxes, top) = match project {
+        None => (0, 2 * (52 + 36), 2 * 302),
+        Some(_) => (272, 2 * 36, 2 * 427),
+    };
+    let rows = (0..image.height()).filter(|y| is(2 * (page + 64 + 13), *y, theme.colors.accent));
+    let rows: Vec<_> = rows.collect();
+    assert_eq!(rows.len(), boxes, "{}", out.display());
+    if page == 0 {
+        // Petirnya di tengah kotak.
+        let (x, y) = (2 * (64 + 26), rows[0] + 2 * 26);
+        assert!(is(x, y, theme.on_accent()), "petir di {}", out.display());
+    }
+    // Tempatnya di mockup.
+    if window_size.width > px(1000.) {
+        assert!(
+            rows[0].abs_diff(top) <= 2,
+            "{} di {}",
+            rows[0],
+            out.display()
+        );
+    }
+    // Isinya tidak sampai ke tepi kanan, dan tanpa folder tidak ada sisa sidebar
+    // di tepi kiri.
+    let right = image.width() - 38..image.width();
+    let left = 0..if page == 0 { 2 * 60 } else { 0 };
+    for (x, y) in left
+        .chain(right)
+        .flat_map(|x| (0..image.height()).map(move |y| (x, y)))
+    {
+        assert!(
+            is(x, y, theme.colors.background),
+            "({x}, {y}) di {}",
+            out.display()
+        );
     }
 }
 

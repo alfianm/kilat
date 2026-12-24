@@ -1,5 +1,6 @@
 //! Area editor: dokumen yang terbuka dan editor untuk dokumen aktif.
 
+mod empty_page;
 mod notices;
 mod open_files;
 
@@ -101,13 +102,15 @@ pub enum DiskChange {
     Deleted,
 }
 
-/// Konfigurasi pane dari `settings.toml`.
+/// Konfigurasi pane: isi `settings.toml` dan keadaan window-nya.
 pub struct PaneConfig {
     pub options: EditorOptions,
     pub max_highlight_bytes: u64,
     /// `None` kalau folder config tidak tersedia (draft dinonaktifkan).
     pub drafts: Option<DraftStore>,
     pub draft_delay: Duration,
+    /// Window-nya membuka folder, bukan hanya file.
+    pub has_folder: bool,
 }
 
 pub struct EditorPane {
@@ -115,6 +118,9 @@ pub struct EditorPane {
     active: Option<usize>,
     /// Path tab yang ditutup, terbaru di akhir.
     closed: Vec<PathBuf>,
+    /// Ada yang filenya masih di disk. Tidak diperiksa saat menggambar: disk
+    /// jaringan yang putus bisa menahan setiap frame.
+    can_reopen: bool,
     /// Posisi kursor yang diterapkan setelah file selesai dimuat (`open_at`).
     pending_cursor: Option<(PathBuf, CursorPosition)>,
     /// Jumlah file yang sedang dibaca di background.
@@ -123,6 +129,7 @@ pub struct EditorPane {
     max_highlight_bytes: u64,
     drafts: Option<DraftStore>,
     draft_delay: Duration,
+    has_folder: bool,
     next_id: u64,
     /// Find in file; dibuat saat pertama kali Cmd+F.
     find_bar: Option<Entity<FindBar>>,
@@ -169,12 +176,14 @@ impl EditorPane {
             documents: Vec::new(),
             active: None,
             closed: Vec::new(),
+            can_reopen: false,
             pending_cursor: None,
             loading: 0,
             options: config.options,
             max_highlight_bytes: config.max_highlight_bytes,
             drafts: config.drafts,
             draft_delay: config.draft_delay,
+            has_folder: config.has_folder,
             next_id: 0,
             find_bar: None,
             find_visible: false,
@@ -492,7 +501,7 @@ impl EditorPane {
         if self.documents.is_empty() {
             self.active = None;
             cx.emit(EditorPaneEvent::ActiveChanged(None));
-            cx.notify();
+            self.check_closed(cx);
             return;
         }
         let next = match self.active {
@@ -510,9 +519,15 @@ impl EditorPane {
         while let Some(path) = self.closed.pop() {
             if self.index_of(&path).is_none() && path.is_file() {
                 self.open(path, true, window, cx);
-                return;
+                break;
             }
         }
+        self.check_closed(cx);
+    }
+
+    fn check_closed(&mut self, cx: &mut Context<Self>) {
+        self.can_reopen = self.closed.iter().any(|path| path.is_file());
+        cx.notify();
     }
 
     /// Pindah ke tab berikut (`delta = 1`) atau sebelumnya (`-1`), memutar.
@@ -692,6 +707,9 @@ impl EditorPane {
                 let id = doc.id;
                 self.reload_from_disk(id, window, cx);
             }
+        }
+        if self.documents.is_empty() {
+            self.check_closed(cx);
         }
     }
 
@@ -1249,14 +1267,7 @@ impl Render for EditorPane {
                     .min_h_0()
                     .child(doc.backend.element(font_family, font_size, cx))
                     .into_any_element(),
-                None => div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(theme.muted_foreground)
-                    .child("Pilih file di sidebar")
-                    .into_any_element(),
+                None => self.render_empty(window, cx).into_any_element(),
             })
             .children(notices)
     }
@@ -1311,6 +1322,7 @@ mod tests {
             max_highlight_bytes: 5_000_000,
             drafts,
             draft_delay: std::time::Duration::from_secs(5),
+            has_folder: true,
         }
     }
 

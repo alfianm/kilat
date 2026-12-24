@@ -298,11 +298,16 @@ Urut berdasarkan dependensi. Satu task = satu sesi fokus, 1–5 file, AC bisa di
   </pre></details>
 
   - Durasi: dev 9m, review 7m, perbaikan 10m, re-review 7m; total 33m (terukur 1980s) — aktif ~1101s, jeda 0s, tidak diketahui 1395s
-- [ ] **T30. Halaman kosong** (S)
+- [x] **T30. Halaman kosong** (S)
   - AC1: tanpa folder: petir Kilat menyala, "Buka folder untuk mulai", contoh `open -a Kilat <folder>`, dan tombol "Buka folder atau file…" yang sama dengan Cmd+O; sidebar tidak tampil
   - AC2: ada folder tanpa file terbuka: "Belum ada file yang terbuka", petunjuk Cmd+P, dan "Buka lagi file yang ditutup" hanya kalau ada yang bisa dibuka lagi
   - Verifikasi: dasar
   - Depends on: T23
+  <details><summary>3 verifikasi lulus · review lulus · 6 file</summary><pre>
+  - Bukti: {"head":"41e91ad9c39fc7b109c01e8c9d1800fb63538619","checks":{"script/verify.sh":{"outcome":"pass","result":"VERIFY OK: fmt, clippy, 249 test, build release. Putaran sebelumnya gagal hanya di dua test waktu kilat-syntax saat mesin sibuk; sendirian lulus (91 dan 97 ms, batas 100 ms)","at":"2026-12-24T05:10:50Z"},"cargo test -p kilat-app -- --ignored ui_shots":{"outcome":"pass","result":"4 gambar halaman awal di 1280x800 dan 640x400 cocok dengan mockup","at":"2026-12-24T05:10:50Z"},"uji rusak":{"outcome":"pass","result":"14 kerusakan sengaja pada versi awal dan perbaikan pertama tertangkap test; perbaikan kedua dibuktikan lewat dua test yang gagal di kode lama","at":"2026-12-24T05:10:50Z"}},"review":{"tree":"5062757447ba333f84d2de0f47d5f01ea07767df","verdict":"pass","note":"Reviewer terpisah. Review awal 6 saran; re-review 1 menemukan 2 blocker (tarikan pertama sidebar melompat, tombol buka lagi tertinggal), keduanya diperbaiki; re-review 2 lulus tanpa blocker","files":["crates/kilat-app/src/assets.rs","crates/kilat-app/src/editor_pane.rs","crates/kilat-app/src/editor_pane/empty_page.rs","crates/kilat-app/src/find_bar.rs","crates/kilat-app/src/root.rs","crates/kilat-app/src/ui_shots.rs"],"at":"2026-12-24T05:10:51Z"}}
+  </pre></details>
+
+  - Durasi: dev 17m, review 10m, perbaikan 14m, re-review 11m; total 52m (terukur 3120s) — aktif ~1762s, jeda 0s, tidak diketahui 3101s
 - [ ] **T31. Penutup: ukuran kode bawaan, pengukuran ulang, dokumentasi** (S)
   - AC1: config baru memakai `font_size = 14.0`; `settings.toml` yang sudah ada tidak diubah
   - AC2: startup < 300 ms, RSS < 150 MB, frame < 16 ms, dan `Kilat.app` < 30 MB, dicatat di `docs/BASELINE.md`
@@ -331,9 +336,9 @@ Usulan yang belum diputuskan: naik jadi task, digabung, atau ditolak.
 - 2026-12-23 (dari T20, Reviewer): Reviewer T20: urutan tab saat membuka beberapa file sekaligus (argumen CLI, Finder, Cmd+O) mengikuti urutan selesai dimuat, bukan urutan yang diminta. Relevan untuk daftar Terbuka di T24
 - 2026-12-23 (dari T20 dan T21, Reviewer): Batas waktu di `kilat-syntax/tests/perf.rs` dan `external_change_is_reported_quickly` gagal saat mesin sibuk. Usul: periksa hanya di build release lewat `script/perf-tests.sh`, seperti `scroll_frame.rs`
 - 2026-12-23 (dari T22, Reviewer): Importer tema VS Code: `guide` jatuh ke `border` (One Dark Pro 1,13:1), dan tema terang tanpa `editor.foreground` mendapat #D4D4D4. Usul: `tree.indentGuidesStroke`, bawaan menurut `type`, `tokenColors` tanpa scope
-- 2026-12-23 (dari T23 dan T25, Reviewer): Ketikan hilang karena fokusnya di window, bug lama: setelah klik area kosong baris atas, di file yang dibuka setelah semua file ditutup dengan find bar tampil, dan sesudah berpindah file dari kode selama find bar tampil. Usul: kembalikan fokus ke editor
-- 2026-12-23 (dari T23, Reviewer): Penjaga klik ganda baris atas juga menahan klik sah di tombol yang sama dalam 0,5 detik (posisi, Esc, posisi lagi). Usul: teruskan tekanan yang mendarat di tombol, tahan hanya yang mendarat di tempat lain
-- 2026-12-23 (dari T24, Reviewer): Kosmetik sidebar: garis pembatas 1 px memutus baris aktif dari halaman kode, tidak ada di mockup (usul `with_handle_appearance`); folder pada nama kembar dibatasi separuh baris walaupun masih ada ruang, dan di sidebar 160 px hampir hilang (usul: batas separuh hanya kalau keduanya tidak muat)
+- 2026-12-23 (dari T23, T25, dan T30, Reviewer): Ketikan hilang karena fokusnya di window, bug lama: setelah klik area kosong baris atas, di file yang dibuka setelah semua file ditutup dengan find bar tampil (sejak T30 juga lewat tombol "Buka lagi file yang ditutup"), dan sesudah berpindah file dari kode selama find bar tampil. Usul: kembalikan fokus ke editor
+- 2026-12-23 (dari T23 dan T30, Reviewer): Klik berulang: penjaga klik ganda baris atas juga menahan klik sah di tombol yang sama dalam 0,5 detik (posisi, Esc, posisi lagi), sedangkan Cmd+O atau tombol buka folder yang ditekan dua kali pelan membuka dua dialog. Usul: tahan hanya tekanan yang mendarat di tempat lain; satu dialog buka pada satu waktu
+- 2026-12-23 (dari T24 dan T30, Reviewer): Sidebar: saat disembunyikan, 5 px di tepi kiri masih bisa ditarik dan mengubah lebarnya; garis pembatas 1 px memutus baris aktif dari halaman kode, tidak ada di mockup (usul `with_handle_appearance`); folder pada nama kembar dibatasi separuh baris walaupun masih ada ruang, dan di sidebar 160 px hampir hilang (usul: batas separuh hanya kalau keduanya tidak muat)
 - 2026-12-23 (dari T25 dan T26, Reviewer): Hasil pencarian dan warnanya tidak diperbarui saat file berubah, hilang di setiap ketikan, dan urutan filenya bisa berubah. Usul: cari ulang lewat watcher, tahan hasil lama, urutkan menurut path
 - 2026-12-23 (dari T25, Reviewer): Cmd+W di halaman pencarian menutup file aktif di daftar Terbuka yang sedang tidak tampil, bukan halamannya, seperti sebelum T25. Putuskan bersama user
 - 2026-12-23 (dari T25, Reviewer): Membuka hasil yang jauh di kanan (misalnya kolom 606) tidak menggulir editor ke samping: kursornya benar, tetapi di luar layar. Sudah ada sebelum T25
@@ -456,6 +461,11 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-24 (T29): "Muat ulang dari disk" kini juga menghapus pesan "dipulihkan dari draft"; dulu pesannya tetap tampil padahal draftnya sudah dibuang
 - 2026-12-24 (T29): Latar tombol pemberitahuan dicampur dari `strong`, bukan `field_border`: di tema impor `field_border` bisa sama dengan warna teks, sehingga label tombolnya pudar
 - 2026-12-24 (T29): `Clicked::Palette` (T28) berganti nama menjadi `Clicked::Closed`, karena tombol pemberitahuan juga memakainya untuk menahan klik kedua dari klik ganda
+- 2026-12-24 (T30): Halaman awal (tanpa folder dan file) digambar di atas panel sidebar, bukan menggantikannya: `h_resizable` mencatat lebar panel hanya saat pertama diukur, jadi jangan menggambarnya pertama kali dengan sidebar tersembunyi
+- 2026-12-24 (T30): Di halaman awal Cmd+B tidak berpengaruh dan tombol sidebar tidak ada. Lebar dan status sembunyi sidebar tetap seperti sebelumnya saat file dibuka
+- 2026-12-24 (T30): Halaman kosong tidak menampilkan teks selama file dimuat, supaya tidak berkedip saat Kilat dibuka dengan file. `PaneConfig.has_folder` membedakan kedua halamannya
+- 2026-12-24 (T30): Ada tidaknya file yang bisa dibuka lagi diperiksa saat file ditutup, dibuka lagi, atau disk berubah, bukan saat menggambar: disk jaringan yang putus bisa menahan setiap frame
+- 2026-12-24 (T30): Petir digambar dari SVG satu warna di `assets.rs`, sebentuk dengan ikon aplikasi di `script/make-icon.py`. Kalau bentuknya diubah, ubah di kedua tempat itu
 
 ## Perubahan
 

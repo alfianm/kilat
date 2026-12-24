@@ -184,6 +184,7 @@ impl KilatWindow {
                 max_highlight_bytes: init.settings.files.max_highlight_bytes,
                 drafts: init.drafts.clone(),
                 draft_delay: Duration::from_secs(init.settings.files.autosave_draft_secs),
+                has_folder: init.workspace.is_some(),
             })
         });
         // Hot exit: perubahan yang belum disimpan ditulis sebagai draft saat
@@ -728,6 +729,9 @@ impl KilatWindow {
     }
 
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
+        if self.is_pristine(cx) {
+            return;
+        }
         self.sidebar_open = !self.sidebar_open;
         cx.notify();
     }
@@ -885,7 +889,11 @@ impl Render for KilatWindow {
             }),
             cx,
         );
-        let (sidebar, page_toggle) = if self.sidebar_open {
+        // Belum ada folder atau file untuk ditampilkan di sidebar.
+        let pristine = self.is_pristine(cx);
+        let (sidebar, page_toggle) = if pristine {
+            (None, None)
+        } else if self.sidebar_open {
             let sidebar = self.render_sidebar(toggle, window, cx).into_any_element();
             (Some(sidebar), None)
         } else {
@@ -912,6 +920,19 @@ impl Render for KilatWindow {
             .update(cx, |pane, cx| pane.watch_clicks(cx));
         let max_sidebar_width = window.viewport_size().width - px(MIN_PAGE_WIDTH);
         let theme = cx.theme();
+        let page = v_flex()
+            .size_full()
+            .child(page_bar)
+            .child(div().flex_1().min_h_0().child(page));
+        // Halaman awal menutupi panel sidebar dan pembatasnya. Keduanya tetap
+        // ada di belakangnya: pustaka mencatat lebarnya hanya saat pertama
+        // digambar, dan tarikan yang sedang berjalan harus bisa selesai.
+        let (page, start_page) = if pristine {
+            let cover = page.absolute().top_0().left_0();
+            (None, Some(cover.occlude().bg(theme.background)))
+        } else {
+            (Some(page), None)
+        };
 
         v_flex()
             .id("kilat-root")
@@ -955,15 +976,9 @@ impl Render for KilatWindow {
                             .visible(self.sidebar_open)
                             .children(sidebar),
                     )
-                    .child(
-                        resizable_panel().child(
-                            v_flex()
-                                .size_full()
-                                .child(page_bar)
-                                .child(div().flex_1().min_h_0().child(page)),
-                        ),
-                    ),
+                    .child(resizable_panel().children(page)),
             )
+            .children(start_page)
             .child(watch_clicks)
             .children(self.quick_open.clone().filter(|_| self.quick_open_visible))
     }
@@ -985,14 +1000,18 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    use std::{fs, time::Instant};
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        time::Instant,
+    };
 
     use gpui_kit::{
         AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
         Pixels, Point, TestAppContext, VisualTestContext, component::WindowExt as _, point, px,
         size,
     };
-    use kilat_config::{Keymap, Settings};
+    use kilat_config::{ConfigDir, Keymap, Settings};
     use kilat_editor::EditorBackend as _;
 
     use super::{FileTreeEvent, KilatWindow, MainWindowInit, Page};
@@ -2142,6 +2161,251 @@ mod tests {
         }
     }
 
+    const NO_FOLDER: &str = "Buka folder untuk mulai";
+    const NO_FILE: &str = "Belum ada file yang terbuka";
+
+    /// Window tanpa folder; `files` ditulis di command line.
+    fn without_folder(
+        cx: &mut TestAppContext,
+        files: Vec<PathBuf>,
+    ) -> (Entity<KilatWindow>, &mut VisualTestContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::bind_global_keys(&Keymap::default(), cx));
+        open_kilat(
+            cx,
+            MainWindowInit {
+                workspace: None,
+                files,
+                settings: Settings::default(),
+                drafts: None,
+                config_dir: None,
+                watch_files: false,
+                started: Instant::now(),
+            },
+        )
+    }
+
+    fn open(root: &Entity<KilatWindow>, vcx: &mut VisualTestContext, file: &Path) {
+        root.update_in(vcx, |root, window, cx| {
+            root.open_files(vec![file.to_path_buf()], window, cx)
+        });
+        vcx.run_until_parked();
+    }
+
+    /// AC T30: halaman tanpa folder menawarkan yang sama dengan Cmd+O, dan
+    /// sidebar tidak tampil.
+    #[gpui_kit::test]
+    fn page_without_a_folder_opens_one_like_cmd_o(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.txt");
+        fs::write(&file, "satu\n").unwrap();
+        let (root, vcx) = without_folder(cx, Vec::new());
+        vcx.run_until_parked();
+        for shown in [
+            "kilat-bolt",
+            NO_FOLDER,
+            "open -a Kilat ~/projects/nama-folder",
+            concat!("Kilat ", env!("CARGO_PKG_VERSION")),
+        ] {
+            assert!(vcx.debug_bounds(shown).is_some(), "{shown}");
+        }
+        // Tanpa sidebar Cmd+B tidak berpengaruh; file yang dibuka sesudahnya
+        // tetap tampil bersama sidebar.
+        vcx.simulate_keystrokes("cmd-b");
+        vcx.run_until_parked();
+        for hidden in ["sidebar-toggle", NO_FILE] {
+            assert!(vcx.debug_bounds(hidden).is_none(), "{hidden}");
+        }
+
+        let button = vcx.debug_bounds("open-folder").unwrap().center();
+        click(vcx, button, 1);
+        click(vcx, button, 2);
+        vcx.run_until_parked();
+        assert!(vcx.did_prompt_for_paths());
+        vcx.simulate_path_prompt_response(|options| {
+            assert!(options.files && options.directories);
+            None
+        });
+        assert!(
+            !vcx.did_prompt_for_paths(),
+            "klik ganda membuka satu dialog"
+        );
+        vcx.simulate_keystrokes("cmd-o");
+        vcx.run_until_parked();
+        assert!(vcx.did_prompt_for_paths());
+
+        // Sidebar yang baru tampil langsung mengikuti tarikan pembatasnya.
+        open(&root, vcx, &file);
+        assert!(vcx.debug_bounds(NO_FOLDER).is_none());
+        for right in [264., 324.] {
+            let toggle = vcx.debug_bounds("sidebar-toggle").unwrap();
+            assert_eq!(toggle.right(), px(right));
+            drag(vcx, point(px(right + 8.), px(400.)), 60., 1);
+            vcx.run_until_parked();
+        }
+    }
+
+    /// Sidebar kembali seperti semula sesudah halaman tanpa folder tampil.
+    #[gpui_kit::test]
+    fn sidebar_survives_the_page_without_a_folder(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.txt");
+        fs::write(&file, "satu\n").unwrap();
+        let (root, vcx) = without_folder(cx, vec![file.clone()]);
+        vcx.run_until_parked();
+        let toggle = |vcx: &mut VisualTestContext| {
+            vcx.run_until_parked();
+            let toggle = vcx.debug_bounds("sidebar-toggle");
+            toggle.map(|toggle| f32::from(toggle.right()))
+        };
+        let at = |x| point(px(x), px(400.));
+        let none = Modifiers::none();
+
+        // File ditutup selagi pembatas sidebar ditarik; tarikannya selesai
+        // bersama tombol mouse-nya.
+        assert_eq!(toggle(vcx), Some(264.));
+        vcx.simulate_mouse_down(at(272.), MouseButton::Left, none);
+        for x in [300., 332.] {
+            vcx.simulate_mouse_move(at(x), MouseButton::Left, none);
+        }
+        vcx.simulate_keystrokes("cmd-w");
+        assert_eq!(toggle(vcx), None);
+        assert!(vcx.debug_bounds(NO_FOLDER).is_some());
+        vcx.simulate_mouse_up(at(332.), MouseButton::Left, none);
+        // Dari halaman itu pembatasnya tidak bisa ditarik.
+        drag(vcx, at(332.), 60., 1);
+        open(&root, vcx, &file);
+        assert_eq!(toggle(vcx), Some(324.));
+        vcx.simulate_mouse_move(at(500.), None, none);
+        assert_eq!(toggle(vcx), Some(324.));
+
+        // Tombol sidebar tidak ikut tampil kalau sidebarnya sedang disembunyikan.
+        vcx.simulate_keystrokes("cmd-b");
+        assert!(toggle(vcx).is_some());
+        vcx.simulate_keystrokes("cmd-w");
+        assert_eq!(toggle(vcx), None);
+        drag(vcx, at(2.), 400., 1);
+        open(&root, vcx, &file);
+        vcx.simulate_keystrokes("cmd-b");
+        assert_eq!(toggle(vcx), Some(324.));
+    }
+
+    /// AC T30: di folder tanpa file terbuka, file yang ditutup bisa dibuka lagi
+    /// selama masih ada di disk.
+    #[gpui_kit::test]
+    fn page_without_a_file_reopens_the_closed_one(cx: &mut TestAppContext) {
+        let (root, vcx, tmp) = project_window(cx, &["a.txt"]);
+        let file = tmp.path().canonicalize().unwrap().join("a.txt");
+        let text = "satu dua tiga\n".repeat(80);
+        vcx.run_until_parked();
+        let hint = "Tekan ⌘P untuk mencari file, atau pilih dari daftar file.";
+        for shown in [NO_FILE, hint, "folder-name"] {
+            assert!(vcx.debug_bounds(shown).is_some(), "{shown}");
+        }
+        assert!(vcx.debug_bounds(NO_FOLDER).is_none());
+        assert!(vcx.debug_bounds("reopen-closed").is_none());
+
+        // Kabar dari pemantau file tidak selalu ada, misalnya untuk file di
+        // luar folder.
+        for told in [true, false] {
+            fs::write(&file, &text).unwrap();
+            open(&root, vcx, &file);
+            assert!(vcx.debug_bounds(NO_FILE).is_none());
+            vcx.simulate_keystrokes("cmd-w");
+            vcx.run_until_parked();
+
+            // Klik kedua dari klik ganda jatuh di kode yang baru tampil.
+            let button = vcx.debug_bounds("reopen-closed").unwrap().center();
+            click(vcx, button, 1);
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds("code").unwrap().contains(&button));
+            click(vcx, button, 2);
+            vcx.run_until_parked();
+            let backend = backend_of(&root, vcx);
+            let (cursor, selection) =
+                vcx.update(|_, cx| (backend.cursor(cx), backend.selection(cx)));
+            assert_eq!((cursor.line, cursor.column), (0, 0));
+            assert!(selection.is_empty());
+            assert!(typing_in_code(vcx));
+
+            vcx.simulate_keystrokes("cmd-w");
+            vcx.run_until_parked();
+            fs::remove_file(&file).unwrap();
+            if told {
+                root.update_in(vcx, |root, window, cx| {
+                    root.on_disk_change(std::slice::from_ref(&file), window, cx)
+                });
+            } else {
+                vcx.simulate_keystrokes("cmd-shift-t");
+            }
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds("reopen-closed").is_none(), "{told}");
+            assert!(vcx.debug_bounds(NO_FILE).is_some());
+        }
+
+        // Yang gagal dibuka lagi tidak ditawarkan lagi.
+        fs::write(&file, &text).unwrap();
+        open(&root, vcx, &file);
+        vcx.simulate_keystrokes("cmd-w");
+        vcx.run_until_parked();
+        fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+        let button = vcx.debug_bounds("reopen-closed").unwrap().center();
+        click(vcx, button, 1);
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("notice-error").is_some());
+        assert!(vcx.debug_bounds("reopen-closed").is_none());
+    }
+
+    /// Petunjuknya mengikuti `keymap.toml`: pintasan bertingkat tampil lengkap,
+    /// dan yang dihapus tidak disebut.
+    #[gpui_kit::test]
+    fn search_hint_on_the_page_follows_the_keymap(cx: &mut TestAppContext) {
+        let (_root, vcx, tmp) = project_window(cx, &[]);
+        let dir = ConfigDir::new(tmp.path());
+        for (keys, hint) in [
+            (
+                "cmd-k cmd-p",
+                "Tekan ⌘K ⌘P untuk mencari file, atau pilih dari daftar file.",
+            ),
+            ("", "Pilih dari daftar file."),
+        ] {
+            let keymap = format!("[bindings]\nquick_open = \"{keys}\"\n");
+            fs::write(dir.keymap_path(), keymap).unwrap();
+            vcx.update(|window, cx| {
+                cx.clear_key_bindings();
+                crate::keymap::bind(&Keymap::load(&dir).value, cx);
+                window.refresh();
+            });
+            vcx.run_until_parked();
+            assert!(vcx.debug_bounds(hint).is_some(), "{hint}");
+        }
+    }
+
+    /// File yang dibuka bersama Kilat tidak didahului teks halaman kosong. Kalau
+    /// gagal dibuka, sebabnya tampil di halaman itu.
+    #[gpui_kit::test]
+    fn empty_page_does_not_flash_while_a_file_loads(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.txt");
+        fs::write(&file, "satu\n").unwrap();
+        let (root, vcx) = without_folder(cx, vec![file]);
+        // Frame pertama digambar sebelum filenya selesai dibaca.
+        assert!(vcx.debug_bounds("empty-page").is_some());
+        for text in [NO_FOLDER, NO_FILE] {
+            assert!(vcx.debug_bounds(text).is_none(), "{text}");
+        }
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("code").is_some());
+
+        let image = tmp.path().join("gambar.png");
+        fs::write(&image, [0xff, 0xfe, 0x00]).unwrap();
+        vcx.simulate_keystrokes("cmd-w");
+        open(&root, vcx, &image);
+        for shown in [NO_FOLDER, "notice-error"] {
+            assert!(vcx.debug_bounds(shown).is_some(), "{shown}");
+        }
+    }
+
     /// AC T23: keterangan file aktif di baris atas; posisinya mengikuti kursor.
     #[gpui_kit::test]
     fn top_bar_describes_the_active_file(cx: &mut TestAppContext) {
@@ -2209,6 +2473,14 @@ mod tests {
         let (_root, vcx, _backend, _tmp) = editor_window(cx, "a.txt", "");
         let folder = vcx.debug_bounds("page-folder").unwrap();
         drag(vcx, folder.center(), 6., 1);
+    }
+
+    #[gpui_kit::test]
+    #[should_panic(expected = "not implemented")]
+    fn dragging_the_bar_without_a_folder_moves_the_window(cx: &mut TestAppContext) {
+        let (_root, vcx) = without_folder(cx, Vec::new());
+        vcx.run_until_parked();
+        drag(vcx, point(px(640.), px(20.)), 6., 1);
     }
 
     #[gpui_kit::test]

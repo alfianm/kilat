@@ -623,6 +623,7 @@ mod tests {
                     max_highlight_bytes: 5_000_000,
                     drafts: None,
                     draft_delay: std::time::Duration::from_secs(5),
+                    has_folder: true,
                 })
             }))
         });
