@@ -37,7 +37,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: cargo test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast -- --test-threads=1
 
       - name: cargo build --release
         run: cargo build --release -p kilat-app
