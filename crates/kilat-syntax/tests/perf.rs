@@ -9,6 +9,16 @@ use std::{
 
 use kilat_syntax::{LanguageId, highlight};
 
+/// Batas waktu kedua AC di bawah: 100 ms. CI menaikkannya lewat
+/// `KILAT_PERF_LIMIT_MS` karena runner GitHub lebih lambat daripada Mac asli.
+fn limit() -> Duration {
+    let ms = std::env::var("KILAT_PERF_LIMIT_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(100);
+    Duration::from_millis(ms)
+}
+
 /// AC T4: parse + highlight file Rust 10.000 baris < 100 ms (juga diukur oleh
 /// `cargo bench -p kilat-syntax`). Ambil terbaik dari 5 run supaya tidak
 /// terganggu beban mesin.
@@ -28,10 +38,7 @@ fn highlight_10k_lines_under_100ms() {
         assert!(spans.len() > 10_000);
     }
     println!("parse + highlight 10.000 baris: {best:?}");
-    assert!(
-        best < Duration::from_millis(100),
-        "parse + highlight 10.000 baris: {best:?}"
-    );
+    assert!(best < limit(), "parse + highlight 10.000 baris: {best:?}");
 }
 
 /// Bracket colorization dihitung ulang di background setelah edit; harus
@@ -52,10 +59,7 @@ fn brackets_10k_lines_under_100ms() {
         assert!(result.unmatched.is_empty());
     }
     println!("brackets 10.000 baris: {best:?}");
-    assert!(
-        best < Duration::from_millis(100),
-        "brackets 10.000 baris: {best:?}"
-    );
+    assert!(best < limit(), "brackets 10.000 baris: {best:?}");
 }
 
 /// Rincian waktu parse snapshot (dokumen utama + lapisan injection).

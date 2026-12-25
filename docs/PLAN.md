@@ -497,6 +497,7 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-24 (T32): Kurung di teks pengganti berwarna token sampai dihitung ulang (minimal 120 ms), sama seperti kurung yang baru diketik. Kurung interpolasi di string PHP kini berwarna kedalaman, karena sejak T9 dihitung sebagai pasangan
 - 2026-12-25 (CI): job utama dipindah dari `macos-14` ke `macos-26` (arm64), disetujui user. GitHub memensiunkan runner `macos-14` pada 2026-11-02, sehingga job itu gagal dalam 1 detik tanpa menjalankan tes. `macos-15` tidak dipilih karena mulai dipensiunkan Agustus 2027.
 - 2026-12-25 (CI): `cargo test` di CI memakai `--no-fail-fast -- --test-threads=1`, disetujui user. Run pertama di `macos-26` gagal di dua tes batas waktu `kilat-syntax` (112 ms dan 108 ms, batas 100 ms). Dugaan: tes paralel berebut CPU di runner. Batas waktu tidak diubah.
+- 2026-12-25 (CI): batas dua tes waktu `kilat-syntax` di CI menjadi 150 ms lewat `KILAT_PERF_LIMIT_MS`, disetujui user; di laptop tetap 100 ms. Dengan `--test-threads=1` hasilnya tetap 110 ms dan 108 ms, jadi dugaan berebut CPU salah: runner memang lebih lambat. Opsi itu dicabut, `--no-fail-fast` tetap. Tes lain di workspace lulus di runner.
 
 ## Perubahan
 

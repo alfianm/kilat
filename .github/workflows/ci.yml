@@ -37,7 +37,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: cargo test
-        run: cargo test --workspace --no-fail-fast -- --test-threads=1
+        run: cargo test --workspace --no-fail-fast
+        env:
+          # Runner lebih lambat daripada Mac asli (terukur 108-112 ms).
+          KILAT_PERF_LIMIT_MS: 150
 
       - name: cargo build --release
         run: cargo build --release -p kilat-app
