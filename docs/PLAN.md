@@ -35,7 +35,7 @@ Kilat adalah code editor desktop native (Rust + GPUI) untuk macOS yang mengganti
 - Pola yang wajib diikuti: Cargo workspace dengan crate `kilat-app`, `kilat-workspace`, `kilat-editor`, `kilat-syntax`, `kilat-search`, `kilat-theme`, `kilat-config`; editor hanya diakses lewat trait `EditorBackend`; kerja berat lewat `cx.background_executor()`; `anyhow` di binary, `thiserror` di library crate; tidak ada `unwrap()` di luar test.
 - Keamanan & data: nol network call (dicek `cargo deny`); save atomik temp + rename; tidak ada eksekusi shell dari konten atau nama file; symlink keluar root workspace tidak diikuti; folder draft `0700`.
 - UI: komponen dari `gpui-component`; keybinding default VS Code macOS; viewport minimum 1280x800.
-- Testing: golden test span highlight per bahasa; `#[gpui::test]` untuk perilaku editor; benchmark `criterion` parse 10.000 baris < 100 ms; CI `macos-14`: fmt, clippy `-D warnings`, test, release build, cek binary < 30 MB.
+- Testing: golden test span highlight per bahasa; `#[gpui::test]` untuk perilaku editor; benchmark `criterion` parse 10.000 baris < 100 ms; CI `macos-26`: fmt, clippy `-D warnings`, test, release build, cek binary < 30 MB.
 - Lain-lain: upgrade `gpui-kit`/`gpui-pre` hanya lewat task `U-n` tiap 4–6 minggu; semua angka performa dicatat di `docs/BASELINE.md` dengan tanggal dan commit.
 - Perintah verifikasi (level dasar): `script/verify.sh` (fmt, clippy, test, build release); selama iterasi `SKIP_RELEASE=1 script/verify.sh`. Level perf: `script/perf-tests.sh`, ditambah `script/measure.sh` di T31. Gambar uji tampilan (T20): `cargo test -p kilat-app -- --ignored ui_shots` menulis `target/ui-shots/*.png`.
 - Efek samping verifikasi: build memakai CPU penuh; `script/measure.sh` membuka dan menutup window Kilat; `script/perf-tests.sh` menulis baris baru ke `docs/BASELINE_SCROLL.md`.
@@ -495,6 +495,7 @@ Diisi selama implementasi. Format: tanggal, task, keputusan, alasan.
 - 2026-12-24 (T32): Pustaka melebarkan dekorasi di teks yang diganti (Cmd+/, tempel, undo, muat ulang). Kilat menggeser letak kurungnya sendiri dan memasang ulang di frame yang sama; test geseran harus memuat penggantian, bukan hanya sisipan
 - 2026-12-24 (T32): Saat `gpui-kit` dinaikkan, jalankan `brackets_keep_their_own_colors` dan `edits_from_many_cursors_move_brackets`: keduanya menjaga letak kurung Kilat tetap sama dengan yang terpasang di pustaka
 - 2026-12-24 (T32): Kurung di teks pengganti berwarna token sampai dihitung ulang (minimal 120 ms), sama seperti kurung yang baru diketik. Kurung interpolasi di string PHP kini berwarna kedalaman, karena sejak T9 dihitung sebagai pasangan
+- 2026-12-25 (CI): job utama dipindah dari `macos-14` ke `macos-26` (arm64), disetujui user. GitHub memensiunkan runner `macos-14` pada 2026-11-02, sehingga job itu gagal dalam 1 detik tanpa menjalankan tes. `macos-15` tidak dipilih karena mulai dipensiunkan Agustus 2027.
 
 ## Perubahan
 

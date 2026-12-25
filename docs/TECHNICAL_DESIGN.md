@@ -91,7 +91,7 @@ Angka perkiraan, wajib diukur di task T1 dengan hello-world GPUI Kit sebelum dis
 - `kilat-editor`: `#[gpui::test]` untuk input, multi-cursor, undo/redo, autosave.
 - `kilat-search`: unit test regex, case, dan ignore rules.
 - Benchmark `criterion`: parse + highlight file 10.000 baris, target < 100 ms; jalan di CI dan gagal kalau regresi > 20%.
-- CI: GitHub Actions `macos-14` (arm64): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build --release`, cek ukuran binary < 30 MB.
+- CI: GitHub Actions `macos-26` (arm64): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `cargo build --release`, cek ukuran binary < 30 MB.
 
 ## Build dan distribusi
 
